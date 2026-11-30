@@ -133,12 +133,12 @@ def stage_source(root: Path, staging: Path, version: str) -> None:
 
 def metadata_text(version: str, readme: str) -> str:
     lines = [
-        "Metadata-Version: 2.1",
+        "Metadata-Version: 2.4",
         f"Name: {DIST_NAME}",
         f"Version: {version}",
         "Summary: True Level: Playblast fork of the replication object replication library",
         "Author-email: True Level: Playblast maintainers",
-        "License: GPL-3.0-or-later",
+        "License-Expression: GPL-3.0-or-later",
         "Project-URL: Homepage, https://gitlab.com/slumber/replication",
         "Project-URL: Upstream, https://gitlab.com/slumber/replication",
         "Project-URL: Fork, https://github.com/soilent-dev/true-level-playblast",
@@ -147,7 +147,6 @@ def metadata_text(version: str, readme: str) -> str:
         "Keywords: blender,replication,multi-user,playblast",
         "Classifier: Development Status :: 4 - Beta",
         "Classifier: Intended Audience :: Developers",
-        "Classifier: License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
         "Classifier: Programming Language :: Python :: 3",
         "Classifier: Topic :: Software Development :: Libraries :: Python Modules",
         "Description-Content-Type: text/markdown",
