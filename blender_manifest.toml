@@ -11,7 +11,7 @@ platforms = ["windows-x64", "macos-x64", "macos-arm64", "linux-x64"]
 wheels = [
    "./wheels/orderly_set-5.2.3-py3-none-any.whl",
    "./wheels/deepdiff-8.1.1-py3-none-any.whl",
-   "./wheels/replication-0.10.3-py3-none-any.whl",
+   "./wheels/true_level_replication-0.10.4-py3-none-any.whl",
 ]
 
 [permissions]
