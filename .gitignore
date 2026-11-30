@@ -3,3 +3,8 @@ __pycache__/
 *.zip
 cache/
 venv/
+
+# PKG-01 · productos de build (no commitear)
+dist/
+*.egg-info/
+build/
