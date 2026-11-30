@@ -191,6 +191,11 @@ class Repository:
         self.remotes = {}
         self.remote = None
         self._bare = bare
+        # D-52 (phase 1b): optional local egress policy, installed by the
+        # session operators. Duck-typed: any object with check(obj) -> obj|None.
+        # None (default, e.g. the server's bare Repository) keeps legacy
+        # behavior; server-side enforcement is D-53, a separate barrier.
+        self.publication_policy = None
 
     def dumps(self, filepath: str):
         """Dumps the repository data to a .db file
@@ -286,6 +291,14 @@ class Repository:
         return node and (node.owner in [self.username, RP_COMMON])
 
     def push(self, socket, replication_object, identity=None, force=False):
+        # D-52 (phase 1b): single local egress gate. The policy may return a
+        # sanitized copy (presence metadata) or None to drop the message
+        # before it reaches the socket. Server-originated pushes (identity
+        # set, bare repository) carry no policy and are unaffected.
+        if self.publication_policy is not None and identity is None:
+            replication_object = self.publication_policy.check(replication_object)
+            if replication_object is None:
+                return None
         chunks = replication_object.as_raw_chunks()
         if identity is not None:
             # Server to specific Client case

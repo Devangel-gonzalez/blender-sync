@@ -40,6 +40,7 @@ from replication.repository import Repository
 
 from . import bl_types, live_sync, shared_data, timers, utils
 from .handlers import can_publish, on_scene_update
+from .publication_policy import PublicationPolicy
 from .presence import (SessionStatusWidget, bbox_from_obj,
                        refresh_sidebar_view, presence_viewer, view3d_find)
 from .timers import timers_registry
@@ -340,6 +341,10 @@ class SessionJoinOperator(bpy.types.Operator):
         repo = Repository(
             rdp=bpy_protocol,
             username=settings.username)
+        # D-52: this peer joins as a viewer. The egress policy is installed
+        # before connect() so even the Auth/snapshot flow is covered by the
+        # single gate (Auth/fetch are allowed for clients by the policy).
+        repo.publication_policy = PublicationPolicy("client")
 
         # Join a session
         if not active_server.use_admin_password:
@@ -406,6 +411,10 @@ class SessionHostOperator(bpy.types.Operator):
             rdp=bpy_protocol,
             username=settings.username
         )
+        # D-52: this peer hosts the session. Install the Host egress policy
+        # before session.host()/init() so the authoritative ServerSnapshot
+        # flow passes the same single gate as every later publication.
+        repo.publication_policy = PublicationPolicy("host")
 
         # Host a session
         if settings.init_method == 'EMPTY':
