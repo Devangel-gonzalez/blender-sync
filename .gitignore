@@ -8,4 +8,7 @@ venv/
 dist/
 *.egg-info/
 build/
+
+# Comodidad
 patches/
+Herramientas/
