@@ -602,6 +602,171 @@ def test_lease_plumbing():
     check("HOST_LEASE" not in repo2.pushed[0].data, "connect() sin lease NO envía HOST_LEASE (viewer)")
 
 
+# --- P1B-05 · presence/playhead no invasivo ---------------------------------
+
+
+def test_presence_non_invasive_static():
+    section("Presence no invasiva — checks estáticos (P1B-05, AC-F1B-24/25/26)")
+
+    import re
+
+    presence_src = (ADDON_SRC / "presence.py").read_text(encoding="utf-8")
+    iface_src = (ADDON_SRC / "replication" / "interface.py").read_text(encoding="utf-8")
+    ops_src = (ADDON_SRC / "operators.py").read_text(encoding="utf-8")
+    handlers_src = (ADDON_SRC / "handlers.py").read_text(encoding="utf-8")
+    timers_src = (ADDON_SRC / "timers.py").read_text(encoding="utf-8")
+
+    check(
+        "frame_set(" not in presence_src and not re.search(r"frame_current\s*=", presence_src),
+        "AC-F1B-24: presence.py no ejecuta frame_set ni asigna frame_current",
+    )
+    check(
+        "frame_set(" not in iface_src and "frame_set(" not in timers_src and "frame_set(" not in handlers_src,
+        "AC-F1B-24: interface/timers/handlers no ejecutan frame_set",
+    )
+
+    # The only frame_current assignment in operators.py must live inside
+    # SessionSnapTimeOperator (the explicit user action).
+    snap_body = ops_src.split("class SessionSnapTimeOperator")[1].split("\nclass ")[0]
+    all_assigns = re.findall(r"frame_current\s*=", ops_src)
+    snap_assigns = re.findall(r"frame_current\s*=", snap_body)
+    check(
+        len(all_assigns) == len(snap_assigns) and len(snap_assigns) >= 1,
+        "AC-F1B-25: única asignación de frame_current está en SessionSnapTimeOperator",
+    )
+
+    listen_body = iface_src.split("def listen(")[1].split("\n    def ")[0]
+    meta_branch = listen_body.split("if isinstance(command, UpdateUserMetadata):")[1].split("# SERVER-->CLIENT SNAPSHOT")[0]
+    check(
+        "frame_current" not in meta_branch and "frame_set" not in meta_branch,
+        "AC-F1B-24: rama UpdateUserMetadata de Session.listen solo actualiza metadata",
+    )
+
+    frame_handler = handlers_src.split("def update_client_frame(")[1].split("\n\n")[0]
+    check(
+        "update_user_metadata" in frame_handler and "frame_current" in frame_handler
+        and "Node(" not in frame_handler and "Commit(" not in frame_handler,
+        "AC-F1B-26: frame_change_pre publica presencia (UpdateUserMetadata), no grafo",
+    )
+
+
+def test_presence_non_invasive_blender():
+    section("Presence no invasiva — dinámico en Blender (P1B-05, VP-21)")
+
+    try:
+        import bpy
+    except ImportError:
+        print("  (sin bpy: checks dinámicos omitidos; ejecutar dentro de Blender)")
+        return
+
+    import types
+    from replication.constants import STATE_ACTIVE
+    from replication.interface import Session
+    from replication.objects import UpdateClientsState, UpdateUserMetadata, ReplicationObject
+
+    scene = bpy.context.scene
+    original_frame = scene.frame_current
+    scene.frame_current = 7
+
+    class _FakePoller:
+        def poll(self, timeout):
+            return None
+
+    class _FakeTTL:
+        def poll(self):
+            return None
+
+    class _FakeRemote:
+        def __init__(self):
+            self.online_users = {"Host": {"metadata": {}}}
+            self.poller = _FakePoller()
+            self.command = object()
+            self.data = object()
+
+    class _FakeRepo:
+        def __init__(self, remote, commands):
+            self.remote = remote
+            self._commands = list(commands)
+            self.pushed = []
+            self.username = "Viewer"
+
+        def fetch(self, socket):
+            if socket is self.remote.command and self._commands:
+                return (b"server", self._commands.pop(0))
+            return None
+
+        def push(self, socket, obj, **kw):
+            self.pushed.append(obj)
+
+    remote = _FakeRemote()
+    cmd = UpdateUserMetadata(owner="Host", data={"frame_current": 42, "color": (1.0, 0.0, 0.0)})
+    repo = _FakeRepo(remote, [cmd])
+    s = Session()
+    s._state = STATE_ACTIVE
+    s._ttl = _FakeTTL()
+    s._connection_timeout = 10**9
+    s.remote = remote
+    s.repository = repo
+    s.listen(timeout=0)
+    check(scene.frame_current == 7, "AC-F1B-24: UpdateUserMetadata remoto (frame 42) no mueve el frame local (7)")
+    check(remote.online_users["Host"]["metadata"].get("frame_current") == 42, "AC-F1B-24: la presencia remota sí se guarda para la UI")
+
+    remote2 = _FakeRemote()
+    cmd2 = UpdateClientsState(owner="server", data={"Host": {"metadata": {"frame_current": 99}}})
+    repo2 = _FakeRepo(remote2, [cmd2])
+    s2 = Session()
+    s2._state = STATE_ACTIVE
+    s2._ttl = _FakeTTL()
+    s2._connection_timeout = 10**9
+    s2.remote = remote2
+    s2.repository = repo2
+    s2.listen(timeout=0)
+    check(scene.frame_current == 7, "AC-F1B-24: UpdateClientsState remoto (frame 99) no mueve el frame local (7)")
+    check(remote2.online_users["Host"]["metadata"]["frame_current"] == 99, "UpdateClientsState reemplaza online_users sin tocar timeline")
+
+    # Explicit snap operator: the ONLY path that follows a remote playhead.
+    from multi_user import operators as ops
+
+    fake_session = types.SimpleNamespace(online_users={"Host": {"metadata": {"frame_current": 42}}})
+    orig_session = ops.session
+    ops.session = fake_session
+    try:
+        wm = types.SimpleNamespace(
+            session=types.SimpleNamespace(user_snap_running=True),
+            event_timer_remove=lambda timer: None,
+        )
+        ctx = types.SimpleNamespace(window_manager=wm, scene=scene)
+        event = types.SimpleNamespace(type="TIMER")
+        op_self = types.SimpleNamespace(target_client="Host", _timer=None)
+        # Bind the real cancel() so the CANCELLED branch exercises the
+        # operator's own timer teardown instead of a missing fake attribute.
+        op_self.cancel = types.MethodType(ops.SessionSnapTimeOperator.cancel, op_self)
+        result = ops.SessionSnapTimeOperator.modal(op_self, ctx, event)
+        check(scene.frame_current == 42 and result == {"PASS_THROUGH"}, "AC-F1B-25: snap explícito activo SÍ sigue el frame remoto (42)")
+        wm.session.user_snap_running = False
+        result2 = ops.SessionSnapTimeOperator.modal(op_self, ctx, event)
+        check(result2 == {"CANCELLED"}, "AC-F1B-25: desactivar snap detiene el seguimiento (CANCELLED)")
+    finally:
+        ops.session = orig_session
+        scene.frame_current = 7
+
+    # frame_change_pre handler publishes presence, not graph.
+    from multi_user import handlers as h
+
+    remote3 = _FakeRemote()
+    repo3 = _FakeRepo(remote3, [])
+    fake_session3 = types.SimpleNamespace(state=STATE_ACTIVE, repository=repo3)
+    orig_h_session = h.session
+    h.session = fake_session3
+    try:
+        h.update_client_frame(scene)
+        check(len(repo3.pushed) == 1 and isinstance(repo3.pushed[0], UpdateUserMetadata), "AC-F1B-26: update_client_frame emite UpdateUserMetadata")
+        check(repo3.pushed[0].data == {"frame_current": 7}, "AC-F1B-26: payload de presencia lleva el frame local actual")
+    finally:
+        h.session = orig_h_session
+        scene.frame_current = original_frame
+
+
 def main():
     workdir = bootstrap()
     print(f"Staged package at {workdir}")
@@ -613,6 +778,8 @@ def main():
         test_server_graph_enforcement()
         test_server_presence_filter()
         test_lease_plumbing()
+        test_presence_non_invasive_static()
+        test_presence_non_invasive_blender()
     except Exception:
         traceback.print_exc()
         _failures.append("unhandled exception (see traceback above)")
