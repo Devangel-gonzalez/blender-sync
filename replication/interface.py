@@ -18,6 +18,7 @@
 import logging
 import os
 import queue
+import secrets
 import subprocess
 import sys
 import traceback
@@ -95,6 +96,7 @@ class Session(object):
         server_password=None,
         admin_password=None,
         subprocess_python_args=[],
+        host_lease=None,
     ):
         """Connect to a session
 
@@ -115,16 +117,18 @@ class Session(object):
         self._state = CONNECTING
 
         auth_type = "ADMIN" if admin_password else "CLIENT"
-        auth_request = Auth(
-            owner=self._id,
-            data={
-                "AUTH_TYPE": auth_type,
-                "AUTH_ID": self._id,
-                "S_PWD": server_password,
-                "A_PWD": admin_password,
-                "VERSION": __version__,
-            },
-        )
+        auth_data = {
+            "AUTH_TYPE": auth_type,
+            "AUTH_ID": self._id,
+            "S_PWD": server_password,
+            "A_PWD": admin_password,
+            "VERSION": __version__,
+        }
+        # D-53: only Session.host() knows the lease; plain connect() never
+        # sends it, so viewers stay viewers even with the admin password.
+        if host_lease is not None:
+            auth_data["HOST_LEASE"] = host_lease
+        auth_request = Auth(owner=self._id, data=auth_data)
         self.repository.push(self.remote.command, auth_request)
 
         self._state = STATE_AUTH
@@ -167,6 +171,10 @@ class Session(object):
         :type port: int
         """
         active_remote = repository.remotes.get(remote)
+        # D-53: random per-session authority lease, independent of any
+        # password. Passed privately to the attached server subprocess and
+        # to our own connect(); never stored in the scene or in metadata.
+        host_lease = secrets.token_urlsafe(32)
         # Create a server and serve
         self._server = subprocess.Popen(
             [
@@ -186,6 +194,8 @@ class Session(object):
                 server_log_level,
                 "--log-file",
                 os.path.join(cache_directory, "multiuser_server.log"),
+                "--host-lease",
+                host_lease,
             ]
         )
 
@@ -195,6 +205,7 @@ class Session(object):
             timeout=timeout,
             admin_password=admin_password,
             server_password=server_password,
+            host_lease=host_lease,
         )
 
     def init(self):

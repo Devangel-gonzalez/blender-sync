@@ -22,8 +22,10 @@
 Covers ORDEN-FASE-1B v1.2 criteria as the patches land:
   P1B-01  schema (AC-F1B-15..18 partial)
   P1B-02  PublicationPolicy local gate (AC-F1B-01..06)
-Later patches (P1B-03..06) extend this file with server authority,
-presence and InteractionRegistry checks.
+  P1B-03  host lease + extended Auth (AC-F1B-11, 13, 14 partial)
+  P1B-04  server graph enforcement + presence filter (AC-F1B-10..14, 18)
+Later patches (P1B-05..06) extend this file with presence no-invasiveness
+and InteractionRegistry checks.
 
 Look for the final `RESULT: PASS` / `RESULT: FAIL` line.
 """
@@ -322,6 +324,284 @@ def test_publication_policy():
     )
 
 
+# --- P1B-03/04 · host lease + server authority ------------------------------
+
+
+class _FakeRouter:
+    """Records server-side send(identity, chunks) without any socket."""
+
+    def __init__(self):
+        self.sent = []
+
+    def send(self, identity, chunks):
+        self.sent.append((identity, chunks))
+        return True
+
+
+def _mk_service(host_lease="test-lease"):
+    """ServerNetService without listen(): no threads, no sockets."""
+    from replication.constants import STATE_WAITING
+    from replication.server import ServerNetService
+
+    svc = ServerNetService()
+    svc._host_lease = host_lease
+    svc._server_password = "None"  # cli() passes str(None)
+    svc._admin_password = "admin"
+    svc._state = STATE_WAITING
+    svc._command = _FakeRouter()
+    return svc
+
+
+def _login(svc, uid, name, lease=None, admin=False):
+    from replication import __version__
+
+    return svc._login_client(
+        "ADMIN" if admin else "CLIENT",
+        uid,
+        name,
+        None,
+        "admin" if admin else None,
+        __version__,
+        host_lease=lease,
+    )
+
+
+def test_host_lease():
+    section("Host lease y Auth extendido (P1B-03, AC-F1B-11/13/14)")
+
+    from replication.constants import STATE_WAITING
+
+    svc = _mk_service("secret-lease")
+    check(_login(svc, b"host", "Host", lease="secret-lease") == "LOBBY", "Host con lease autentica")
+    check(svc.clients[b"host"]["authoritative"] is True, "AC-F1B-11: lease correcto -> authoritative")
+    check(svc._authoritative_identity == b"host", "autoridad ligada a la conexión del Host")
+
+    check(_login(svc, b"v1", "Viewer1") == "LOBBY", "viewer sin lease autentica")
+    check(svc.clients[b"v1"]["authoritative"] is False, "viewer sin lease NO es autoritativo")
+    check(_login(svc, b"v2", "Viewer2", lease="wrong-lease") == "LOBBY", "lease incorrecto autentica como viewer")
+    check(svc.clients[b"v2"]["authoritative"] is False, "lease incorrecto NO gana autoridad")
+    check(_login(svc, b"adm", "Admin", admin=True) == "LOBBY", "ADMIN sin lease autentica")
+    check(svc.clients[b"adm"]["authoritative"] is False, "AC-F1B-14: ADMIN sin lease NO es Host")
+    check(_login(svc, b"host2", "Host2", lease="secret-lease") == "LOBBY", "segundo peer con lease autentica")
+    check(svc.clients[b"host2"]["authoritative"] is False, "lease ya consumado: sin rebind")
+
+    # AC-F1B-13: losing the authoritative connection promotes nobody,
+    # and 1b does not rebind even if the same lease is presented again.
+    svc.disconnect_client(b"host", "test")
+    check(svc._authoritative_identity is None, "AC-F1B-13: autoridad perdida -> nadie autoritativo")
+    check(svc.clients[b"v1"]["authoritative"] is False, "AC-F1B-13: viewer no promovido")
+    check(_login(svc, b"host3", "Host3", lease="secret-lease") == "LOBBY", "reconexión con lease autentica")
+    check(svc.clients[b"host3"]["authoritative"] is False, "AC-F1B-13: sin rebind de autoridad en 1b")
+
+    # Server without a lease (standalone CLI): nobody is authoritative.
+    svc2 = _mk_service(host_lease=None)
+    _login(svc2, b"adm", "Admin", admin=True)
+    check(svc2.clients[b"adm"]["authoritative"] is False, "servidor sin lease: ADMIN sigue viewer")
+    check(svc2._authoritative_identity is None, "servidor sin lease: grafo read-only")
+
+
+def test_server_graph_enforcement():
+    section("Enforcement de grafo en servidor (P1B-04, AC-F1B-10..14)")
+
+    from replication.constants import STATE_SRV_SYNC, STATE_WAITING
+    from replication.objects import Delete, Node, Right, ServerSnapshot
+
+    from replication.constants import STATE_LOBBY
+
+    svc = _mk_service("lease")
+    _login(svc, b"host", "Host", lease="lease")
+    _login(svc, b"viewer", "Viewer")
+    # simulate the pending-auth resolution having completed
+    svc.clients[b"host"]["status"] = STATE_LOBBY
+    svc.clients[b"viewer"]["status"] = STATE_LOBBY
+
+    # --- ServerSnapshot INIT/SET/END ---
+    viewer_init = ServerSnapshot(owner="viewer", data={"STATE": "INIT", "SIZE": 0, "NODES": []})
+    viewer_init.sender = b"viewer"
+    svc._command.sent.clear()
+    svc.handle_server_repository_init(viewer_init)
+    check(svc._state == STATE_WAITING, "AC-F1B-10: INIT de viewer no cambia estado")
+    check(len(svc._command.sent) == 1, "INIT de viewer recibe respuesta")
+    from replication.objects import ReplicationObject
+
+    reply = ReplicationObject.from_raw_chunks(svc._command.sent[0][1])
+    check(reply.data.get("STATE") == "REJECTED", "AC-F1B-10: INIT de viewer -> REJECTED")
+
+    for state in ("SET", "END"):
+        cmd = ServerSnapshot(owner="viewer", data={"STATE": state, "DATA": None})
+        cmd.sender = b"viewer"
+        svc._command.sent.clear()
+        svc.handle_server_repository_init(cmd)
+        check(svc._state == STATE_WAITING and not svc._command.sent, f"AC-F1B-10: {state} de viewer descartado sin efecto")
+
+    host_init = ServerSnapshot(owner="host", data={"STATE": "INIT", "SIZE": 0, "NODES": []})
+    host_init.sender = b"host"
+    svc._command.sent.clear()
+    svc.handle_server_repository_init(host_init)
+    check(svc._state == STATE_SRV_SYNC, "AC-F1B-11: INIT de Host aceptado")
+    reply = ReplicationObject.from_raw_chunks(svc._command.sent[0][1])
+    check(reply.data.get("STATE") == "ACCEPTED", "AC-F1B-11: Host recibe ACCEPTED")
+
+    # --- Delete / Right ---
+    node = Node(uuid="n1", data={"type_id": "SCENE"}, owner="Host")
+    svc._repository.object_store["n1"] = node
+
+    del_cmd = Delete(owner="viewer", data="n1")
+    del_cmd.sender = b"viewer"
+    svc._command.sent.clear()
+    svc.handle_graph_command(del_cmd)
+    check("n1" in svc._repository.object_store and not svc._command.sent, "AC-F1B-10: Delete de viewer rechazado antes de aplicar/reenviar")
+
+    right_cmd = Right(owner="viewer", data={"uuid": ["n1"], "owner": "viewer"})
+    right_cmd.sender = b"viewer"
+    svc.handle_graph_command(right_cmd)
+    check(node.owner == "Host", "AC-F1B-14: Right de viewer no cambia ownership")
+
+    del_host = Delete(owner="host", data="n1")
+    del_host.sender = b"host"
+    svc._command.sent.clear()
+    svc.handle_graph_command(del_host)
+    check("n1" not in svc._repository.object_store, "AC-F1B-11: Delete de Host aplicado")
+    check(len(svc._command.sent) == 2, "Delete de Host reenviado a todos los clientes")
+
+    # --- ServerData live updates ---
+    from replication.server import ServerData
+
+    data = ServerData.__new__(ServerData)  # no thread start
+    data._repository = svc._repository
+    data.clients = svc.clients
+    data._data = _FakeRouter()
+
+    update = Node(uuid="n2", data={"type_id": "OBJECT"}, owner="Viewer")
+    data._process_update(b"viewer", update)
+    check("n2" not in svc._repository.object_store and not data._data.sent, "AC-F1B-10: update live de viewer rechazado antes de commit/broadcast")
+
+    update_h = Node(uuid="n2", data={"type_id": "OBJECT"}, owner="Host")
+    data._process_update(b"host", update_h)
+    check("n2" in svc._repository.object_store, "AC-F1B-11: update live de Host aplicado")
+    check(len(data._data.sent) == 1 and data._data.sent[0][0] == b"viewer", "update de Host reenviado al viewer")
+
+    # After the Host disconnects, live updates from nobody are accepted.
+    svc.disconnect_client(b"host", "test")
+    data._data.sent.clear()
+    update_late = Node(uuid="n3", data={"type_id": "OBJECT"}, owner="Host")
+    data._process_update(b"viewer", update_late)
+    check("n3" not in svc._repository.object_store and not data._data.sent, "AC-F1B-13: tras perder Host, viewer sigue sin poder mutar")
+
+
+def test_server_presence_filter():
+    section("Filtro de presencia en servidor (P1B-04, AC-F1B-12/18)")
+
+    from replication.objects import ReplicationObject, UpdateUserMetadata
+    from replication.schema import PRESENCE_METADATA_KEYS
+
+    svc = _mk_service("lease")
+    _login(svc, b"host", "Host", lease="lease")
+    _login(svc, b"viewer", "Viewer")
+
+    dirty = UpdateUserMetadata(
+        owner="viewer",
+        data={"frame_current": 12, "color": (1.0, 0.0, 0.0), "scene_payload": {"nodes": []}, "HOST_LEASE": "forged"},
+    )
+    dirty.sender = b"viewer"
+    svc._command.sent.clear()
+    svc.handle_user_metadata(dirty)
+    check(
+        svc.clients[b"viewer"]["metadata"] == {"frame_current": 12, "color": (1.0, 0.0, 0.0)},
+        "AC-F1B-12: servidor guarda solo claves de presencia",
+    )
+    check(len(svc._command.sent) == 1 and svc._command.sent[0][0] == b"host", "presencia saneada reenviada al otro peer")
+    on_wire = ReplicationObject.from_raw_chunks(svc._command.sent[0][1])
+    check(
+        set(on_wire.data) <= set(PRESENCE_METADATA_KEYS),
+        "AC-F1B-18: en el wire solo viajan claves del schema (HOST_LEASE forjado filtrado)",
+    )
+
+    forbidden = UpdateUserMetadata(owner="viewer", data={"nodes": [], "frame_set": 3})
+    forbidden.sender = b"viewer"
+    svc._command.sent.clear()
+    before = dict(svc.clients[b"viewer"]["metadata"])
+    graph_before = set(svc._repository.object_store.keys())
+    svc.handle_user_metadata(forbidden)
+    check(not svc._command.sent and svc.clients[b"viewer"]["metadata"] == before, "AC-F1B-12: metadata 100% prohibida descartada sin efecto")
+    check(set(svc._repository.object_store.keys()) == graph_before, "AC-F1B-12: presencia no muta el grafo")
+
+
+def test_lease_plumbing():
+    section("Plumbing del lease CLI->servidor->Auth (P1B-03)")
+
+    from replication import interface
+
+    # Static checks on the repo source (wheel zip has no inspect source).
+    iface_src = (ADDON_SRC / "replication" / "interface.py").read_text(encoding="utf-8")
+    server_src = (ADDON_SRC / "replication" / "server.py").read_text(encoding="utf-8")
+    check("secrets.token_urlsafe" in iface_src, "Session.host genera lease con secrets")
+    check('"--host-lease"' in iface_src and '"--host-lease"' in server_src, "--host-lease viaja al subprocess y existe en el CLI")
+    check("hmac.compare_digest" in server_src, "comparación de lease en tiempo constante")
+    check('"HOST_LEASE"' in iface_src and '"HOST_LEASE"' in server_src, "HOST_LEASE en Auth.data y en el dispatch de Auth")
+
+    # Dynamic: Session.host() -> Popen args + connect(host_lease=...)
+    class _FakeRemote:
+        address = "127.0.0.1"
+        port = 5560
+        uuid = b"\x01" * 16
+        command = None
+
+    class _FakeRepo:
+        username = "Tester"
+        rdp = None
+        remotes = {"origin": _FakeRemote()}
+
+        def __init__(self):
+            self.pushed = []
+
+        def push(self, sock, obj, **kw):
+            self.pushed.append(obj)
+
+    popen_calls = []
+
+    class _FakePopen:
+        def __init__(self, args, *a, **kw):
+            popen_calls.append(args)
+
+    session = interface.Session()  # fresh instance, not the singleton
+    captured = {}
+    session.connect = lambda **kw: captured.update(kw)
+
+    orig_popen = interface.subprocess.Popen
+    interface.subprocess.Popen = _FakePopen
+    try:
+        session.host(repository=_FakeRepo(), cache_directory=".")
+        session.host(repository=_FakeRepo(), cache_directory=".")
+    finally:
+        interface.subprocess.Popen = orig_popen
+
+    check(len(popen_calls) == 2, "Session.host lanza el subprocess del servidor")
+    leases = []
+    for args in popen_calls:
+        check("--host-lease" in args, "Popen incluye --host-lease")
+        leases.append(args[args.index("--host-lease") + 1])
+    check(leases[0] and leases[1] and leases[0] != leases[1], "lease aleatorio y distinto por sesión")
+    check(captured.get("host_lease") == leases[1], "el mismo lease llega a connect()")
+
+    # connect() puts HOST_LEASE in Auth only when given
+    repo = _FakeRepo()
+    repo2 = _FakeRepo()
+    interface.subprocess.Popen = _FakePopen
+    try:
+        s2 = interface.Session()
+        s2.connect(repository=repo, host_lease="abc123")
+        s3 = interface.Session()
+        s3.connect(repository=repo2)
+    finally:
+        interface.subprocess.Popen = orig_popen
+
+    auth = repo.pushed[0]
+    check(auth.data.get("HOST_LEASE") == "abc123", "connect(host_lease=...) incluye HOST_LEASE en Auth")
+    # plain connect: no HOST_LEASE key at all
+    check("HOST_LEASE" not in repo2.pushed[0].data, "connect() sin lease NO envía HOST_LEASE (viewer)")
+
+
 def main():
     workdir = bootstrap()
     print(f"Staged package at {workdir}")
@@ -329,6 +609,10 @@ def main():
     try:
         test_schema()
         test_publication_policy()
+        test_host_lease()
+        test_server_graph_enforcement()
+        test_server_presence_filter()
+        test_lease_plumbing()
     except Exception:
         traceback.print_exc()
         _failures.append("unhandled exception (see traceback above)")

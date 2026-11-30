@@ -17,6 +17,7 @@
 
 import argparse
 import cmd
+import hmac
 import logging
 import os
 import sys
@@ -67,6 +68,7 @@ from replication.objects import (
 )
 
 from replication.repository import Repository
+from replication.schema import filter_presence_metadata
 from replication.utils import current_milli_time
 from replication import net
 
@@ -85,6 +87,12 @@ class ServerNetService(threading.Thread):
         self._data = None
         self._state = 0
         self.clients = {}
+        # D-53: host authority lease. Set by listen(); the first
+        # authenticated connection presenting the matching lease becomes
+        # the single authoritative peer. Never derived from admin password.
+        self._host_lease = None
+        self._host_lease_bound = False
+        self._authoritative_identity = None
         self._ttl = None
         # kick() can be called from any thread (ServerShell's cmdloop
         # thread, in the CLI shell case) but Router/_Connection are only
@@ -102,9 +110,11 @@ class ServerNetService(threading.Thread):
         admin_password="admin",
         attached=False,
         timeout=CONNECTION_TIMEOUT,
+        host_lease=None,
     ):
         self._server_password = server_password
         self._admin_password = admin_password
+        self._host_lease = host_lease
         self._port = port
         self._attached = attached
         self._connection_timeout = timeout
@@ -170,6 +180,16 @@ class ServerNetService(threading.Thread):
                         self._repository.push(self._command, reset_right, identity=cli)
                         reset_right.execute(self._repository.object_store)
 
+            # D-53: losing the authoritative connection does NOT promote
+            # anyone else, and 1b does not rebind authority (a reconnecting
+            # Host must restart the session). The lease stays consumed.
+            if client == self._authoritative_identity:
+                self._authoritative_identity = None
+                logging.warning(
+                    "Authoritative host connection lost; graph is now read-only "
+                    "for all peers (no promotion, no rebind in 1b)."
+                )
+
             del self.clients[client]
             logging.info(f"{client_id} disconnected from the server [{reason}]")
 
@@ -185,8 +205,16 @@ class ServerNetService(threading.Thread):
         for client_uid in list(self.clients):
             self._command.send(client_uid, chunks)
 
+    def _is_authoritative(self, identity):
+        """D-53: authority is bound to the authenticated connection that
+        presented the host lease - never to owner/admin/COMMON claims."""
+        return (
+            identity is not None and identity == self._authoritative_identity
+        )
+
     def _login_client(
-        self, auth_type, uid, id, server_password, admin_password, version
+        self, auth_type, uid, id, server_password, admin_password, version,
+        host_lease=None,
     ):
         """Register a client on the server
 
@@ -212,9 +240,27 @@ class ServerNetService(threading.Thread):
 
         logging.info(f"{id} logged in.")
 
+        # D-53: the lease binds exactly once, to the first authenticated
+        # connection presenting it. ADMIN without the lease stays a viewer;
+        # a wrong lease stays a viewer; no rebind after the lease is consumed.
+        authoritative = False
+        if (
+            self._host_lease
+            and isinstance(host_lease, str)
+            and not self._host_lease_bound
+            and hmac.compare_digest(
+                host_lease.encode("utf-8"), self._host_lease.encode("utf-8")
+            )
+        ):
+            self._host_lease_bound = True
+            self._authoritative_identity = uid
+            authoritative = True
+            logging.info(f"{id} bound as authoritative host.")
+
         self.clients[uid] = {
             "id": id,
             "admin": auth_type == "ADMIN",
+            "authoritative": authoritative,
             "latency": 999,
             # Not STATE_LOBBY yet - ServerData excludes STATE_DATA_PENDING
             # clients from broadcast until their data channel registers (see
@@ -302,6 +348,22 @@ class ServerNetService(threading.Thread):
             logging.error(f"Snapshot cancelled {command.sender} (client disconnected)")
 
     def handle_server_repository_init(self, command):
+        # D-53 / AC-F1B-10: only the authoritative Host may initialize or
+        # replace the shared repository. Reject before touching any state.
+        if not self._is_authoritative(command.sender):
+            logging.warning(
+                "Rejected ServerSnapshot from non-authoritative peer "
+                f"{command.sender!r} (state={command.data.get('STATE')!r})."
+            )
+            if command.data.get("STATE") == "INIT":
+                snapshot_cmd = ServerSnapshot(
+                    owner="server", data={"STATE": "REJECTED"}
+                )
+                self._repository.push(
+                    self._command, snapshot_cmd, identity=command.sender
+                )
+            return
+
         cli_snapshot_state = command.data.get("STATE")
         cli_snapshot_lenght = command.data.get("SIZE")
         cli_snapshot_dict = command.data.get("NODES")
@@ -351,6 +413,56 @@ class ServerNetService(threading.Thread):
             self._update_clients_states()
             logging.info("Done")
 
+    def handle_user_metadata(self, command):
+        """D-58 / AC-F1B-12+18: presence metadata is allowed from any
+        authenticated peer, but only within the shared presence schema.
+        Unknown keys are filtered BEFORE storing and BEFORE rebroadcast;
+        an empty result is dropped entirely. Never mutates the graph."""
+        user = self.clients.get(command.sender)
+        if not user:
+            return
+
+        filtered = filter_presence_metadata(command.data)
+        if not filtered:
+            logging.debug(
+                f"Dropped non-presence UpdateUserMetadata from {command.sender!r}."
+            )
+            return
+
+        try:
+            user["metadata"].update(filtered)
+        except Exception as e:
+            logging.error(e)
+            traceback.print_exc()
+            return
+
+        sanitized = UpdateUserMetadata(owner=command.owner, data=filtered)
+        for client_uid in list(self.clients):
+            if client_uid != command.sender:
+                self._repository.push(
+                    self._command, sanitized, identity=client_uid
+                )
+
+    def handle_graph_command(self, command):
+        """D-53 / AC-F1B-10+14: Delete/Right only from the authoritative
+        Host. Reject before executing and before rebroadcast."""
+        if not self._is_authoritative(command.sender):
+            logging.warning(
+                f"Rejected {type(command).__name__} from non-authoritative "
+                f"peer {command.sender!r}."
+            )
+            return
+
+        try:
+            command.execute(self._repository.object_store)
+        except Exception as e:
+            logging.error(e)
+            traceback.print_exc()
+        else:
+            chunks = command.as_raw_chunks()
+            for client_uid in list(self.clients):
+                self._command.send(client_uid, chunks)
+
     def run(self):
         logging.info(f"Listening on {self._port}.")
 
@@ -396,6 +508,7 @@ class ServerNetService(threading.Thread):
                         auth_s_pass,
                         auth_a_pass,
                         client_version,
+                        host_lease=command.data.get("HOST_LEASE"),
                     )
 
                     if auth_status in ("LOBBY", "RUNNING"):
@@ -422,20 +535,7 @@ class ServerNetService(threading.Thread):
 
                 # CLIENT METADATA
                 if isinstance(command, UpdateUserMetadata):
-                    user = self.clients.get(command.sender)
-
-                    if user:
-                        try:
-                            user["metadata"].update(command.data)
-                        except Exception as e:
-                            logging.error(e)
-                            traceback.print_exc()
-                        else:
-                            for client_uid in list(self.clients):
-                                if client_uid != command.sender:
-                                    self._repository.push(
-                                        self._command, command, identity=client_uid
-                                    )
+                    self.handle_user_metadata(command)
 
                 # KICK
                 if isinstance(command, Kick):
@@ -455,15 +555,7 @@ class ServerNetService(threading.Thread):
 
                 # OTHERS
                 if type(command) in [Delete, Right]:
-                    try:
-                        command.execute(self._repository.object_store)
-                    except Exception as e:
-                        logging.error(e)
-                        traceback.print_exc()
-                    else:
-                        chunks = command.as_raw_chunks()
-                        for client_uid in list(self.clients):
-                            self._command.send(client_uid, chunks)
+                    self.handle_graph_command(command)
 
             # PENDING AUTH RESOLUTION - a client that authenticated is held
             # out of self.clients' STATE_LOBBY (and thus out of ServerData's
@@ -584,28 +676,44 @@ class ServerData(threading.Thread):
                 continue
 
             identity, update = result
-            self._repository.do_commit(update)
-
-            # Serialize once and reuse the same chunks for every recipient -
-            # as_raw_chunks() re-pickles the payload on every call, so doing
-            # it inside the fan-out loop below cost one redundant
-            # serialization per connected client instead of one total.
-            chunks = update.as_raw_chunks()
-
-            # Update all ready clients - skip clients still in
-            # STATE_DATA_PENDING, whose data channel hasn't registered yet
-            # (ServerNetService holds their auth reply until it has).
-            for client_uid, client_data in list(self.clients.items()):
-                if (
-                    client_uid != identity
-                    and client_data.get("status") != STATE_DATA_PENDING
-                ):
-                    if not self._data.send(client_uid, chunks):
-                        logging.debug(
-                            f"Broadcast to {client_uid!r} dropped (no live data connection)."
-                        )
+            self._process_update(identity, update)
 
         self._data.close()
+
+    def _process_update(self, identity, update):
+        """Apply and fan out one live data update.
+
+        D-53 / AC-F1B-10+11: only the authoritative Host (same uuid on the
+        command and data channels, flagged by _login_client) may commit to
+        the shared repository. Reject before do_commit and before broadcast.
+        """
+        client = self.clients.get(identity) if self.clients is not None else None
+        if not client or not client.get("authoritative", False):
+            logging.warning(
+                f"Rejected live data update from non-authoritative peer {identity!r}."
+            )
+            return
+
+        self._repository.do_commit(update)
+
+        # Serialize once and reuse the same chunks for every recipient -
+        # as_raw_chunks() re-pickles the payload on every call, so doing
+        # it inside the fan-out loop below cost one redundant
+        # serialization per connected client instead of one total.
+        chunks = update.as_raw_chunks()
+
+        # Update all ready clients - skip clients still in
+        # STATE_DATA_PENDING, whose data channel hasn't registered yet
+        # (ServerNetService holds their auth reply until it has).
+        for client_uid, client_data in list(self.clients.items()):
+            if (
+                client_uid != identity
+                and client_data.get("status") != STATE_DATA_PENDING
+            ):
+                if not self._data.send(client_uid, chunks):
+                    logging.debug(
+                        f"Broadcast to {client_uid!r} dropped (no live data connection)."
+                    )
 
     def stop(self):
         self._exit_event.set()
@@ -747,6 +855,7 @@ class ServerShell(cmd.Cmd):
         server_password=None,
         admin_password=None,
         attached=False,
+        host_lease=None,
     ):
 
         cmd.Cmd.__init__(self)
@@ -758,6 +867,7 @@ class ServerShell(cmd.Cmd):
             admin_password=admin_password,
             attached=attached,
             timeout=timeout,
+            host_lease=host_lease,
         )
 
     def do_users(self, args):
@@ -804,6 +914,11 @@ def cli():
     parser.add_argument(
         "--attached", help="server attached to a blender instance", action="store_true"
     )
+    parser.add_argument(
+        "--host-lease",
+        default=None,
+        help="private host authority lease (generated by Session.host, D-53)",
+    )
 
     args = parser.parse_args()
 
@@ -828,6 +943,7 @@ def cli():
         server_password=str(args.server_password),
         admin_password=str(args.admin_password),
         attached=bool(args.attached),
+        host_lease=args.host_lease,
     )
     try:
         shell.cmdloop()
