@@ -1,0 +1,41 @@
+# PKG-01 · True Level fork of replication
+# This file is copied to the staging root by tools/build_replication_fork.py.
+# The import package remains `replication`; the PyPI distribution name is new.
+
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "true-level-replication"
+version = "0.10.4"
+description = "True Level: Playblast fork of the replication object replication library"
+readme = "README.md"
+requires-python = ">=3.7"
+license = { text = "GPL-3.0-or-later" }
+authors = [
+  { name = "True Level: Playblast maintainers" }
+]
+dependencies = [
+  "deepdiff==8.1.1"
+]
+keywords = ["blender", "replication", "multi-user", "playblast"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Libraries :: Python Modules"
+]
+
+[project.urls]
+Homepage = "https://gitlab.com/slumber/replication"
+Upstream = "https://gitlab.com/slumber/replication"
+Fork = "https://github.com/soilent-dev/true-level-playblast"
+
+[project.scripts]
+replication-server = "replication.server:cli"
+
+[tool.setuptools]
+packages = ["replication", "replication.net"]
+license-files = ["LICENSE", "NOTICE.md"]
