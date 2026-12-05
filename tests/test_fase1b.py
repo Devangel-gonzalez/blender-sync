@@ -767,6 +767,88 @@ def test_presence_non_invasive_blender():
         scene.frame_current = original_frame
 
 
+# --- P1B-06 · InteractionRegistry -------------------------------------------
+
+
+def test_interaction_registry_static():
+    section("InteractionRegistry (P1B-06, AC-F1B-19..23)")
+
+    from multi_user import interaction_registry as reg
+
+    check(reg.r1_live_kinds() == {"pose", "object_transform"}, "AC-F1B-19: R1 declara solo pose y object_transform")
+    check(reg.active_kinds() == {"pose"}, "AC-F1B-21: en 1b solo pose está activo")
+    ot = reg.get("object_transform")
+    check(ot["status"] == "planned_1c" and ot["host_adapter"] is None and ot["client_adapter"] is None, "AC-F1B-21: object_transform declarado sin adapter activo")
+    pose = reg.get("pose")
+    check(pose["host_adapter"] == "HostPoseStreamer" and pose["client_adapter"] == "ClientPoseApplier", "AC-F1B-20: descriptor pose apunta a las clases existentes")
+
+    legacy = {"channel": "live_sync", "action": "update", "armature_uuid": "a", "bone_name": "b"}
+    check(reg.accepts(legacy) is True, "AC-F1B-22: mensaje legacy de pose sin kind se acepta como pose")
+    check(reg.accepts(dict(legacy, kind="pose")) is True, "kind=pose explícito se acepta")
+    check(reg.accepts(dict(legacy, kind="object_transform")) is False, "AC-F1B-21/23: object_transform se ignora en 1b")
+    check(reg.accepts(dict(legacy, kind="shader_slider")) is False, "AC-F1B-23: kind desconocido se ignora")
+    check(reg.accepts(dict(legacy, channel="otro")) is False, "canal incorrecto se ignora")
+    check(reg.accepts(dict(legacy, action="explode")) is False, "acción no declarada se ignora")
+    check(reg.accepts(None) is False and reg.accepts("x") is False, "non-dict se ignora de forma segura")
+
+    class _FakeLiveSync:
+        HostPoseStreamer = object()
+        ClientPoseApplier = object()
+
+    host, client = reg.resolve_adapters(_FakeLiveSync)
+    check(host is _FakeLiveSync.HostPoseStreamer and client is _FakeLiveSync.ClientPoseApplier, "AC-F1B-20: resolve_adapters devuelve las clases existentes (sin duplicar máquina de estados)")
+
+
+def test_interaction_registry_blender():
+    section("InteractionRegistry en el engine (P1B-06, dinámico Blender)")
+
+    try:
+        import bpy
+    except ImportError:
+        print("  (sin bpy: checks dinámicos omitidos; ejecutar dentro de Blender)")
+        return
+
+    import queue
+    import types
+    from multi_user import live_sync
+
+    engine = live_sync.LiveSyncEngine()
+    applied = []
+
+    class _RecordingApplier:
+        def apply(self, message):
+            applied.append(message)
+
+    engine.applier = _RecordingApplier()
+    inbox = queue.Queue()
+    engine.receiver = types.SimpleNamespace(inbox=inbox)
+
+    base = {"channel": "live_sync", "action": "update", "armature_uuid": "a", "bone_name": "b"}
+    inbox.put(dict(base))  # legacy pose
+    inbox.put(dict(base, kind="pose"))  # explicit pose
+    inbox.put(dict(base, kind="object_transform", object_uuid="o"))  # inactive
+    inbox.put(dict(base, kind="unknown_kind"))  # unknown
+    inbox.put(dict(base, channel="other"))  # wrong channel
+    engine._drain_inbox()
+    check(len(applied) == 2 and all(m.get("kind", "pose") == "pose" for m in applied), "AC-F1B-23: engine solo aplica pose (legacy + explícita); ignora object_transform/unknown/canal incorrecto")
+    check(engine.applier is not None and inbox.empty(), "el drenado no rompe el receptor ni deja mensajes prohibidos pendientes")
+
+    # Coalescing for pose is unchanged: newest update per bone wins.
+    applied.clear()
+    inbox.put(dict(base, location=(0, 0, 0)))
+    inbox.put(dict(base, location=(1, 1, 1)))
+    engine._drain_inbox()
+    check(len(applied) == 1 and applied[0]["location"] == (1, 1, 1), "AC-F1B-22: coalescing de pose sin cambio observable (gana el update más reciente)")
+
+    # start/end order preserved.
+    applied.clear()
+    inbox.put(dict(base, action="start"))
+    inbox.put(dict(base, action="update"))
+    inbox.put(dict(base, action="end"))
+    engine._drain_inbox()
+    check([m["action"] for m in applied] == ["start", "update", "end"], "AC-F1B-22: orden start/update/end preservado")
+
+
 def main():
     workdir = bootstrap()
     print(f"Staged package at {workdir}")
@@ -780,6 +862,8 @@ def main():
         test_lease_plumbing()
         test_presence_non_invasive_static()
         test_presence_non_invasive_blender()
+        test_interaction_registry_static()
+        test_interaction_registry_blender()
     except Exception:
         traceback.print_exc()
         _failures.append("unhandled exception (see traceback above)")

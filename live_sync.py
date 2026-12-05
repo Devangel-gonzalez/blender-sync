@@ -50,6 +50,7 @@ from replication.interface import session
 
 
 from . import shared_data
+from . import interaction_registry
 
 CHANNEL = "live_sync"
 PORT_OFFSET = 1
@@ -1554,6 +1555,15 @@ class LiveSyncEngine:
                 batch.append(inbox.get_nowait())
             except queue.Empty:
                 break
+
+        # D-55: the InteractionRegistry is the allow-list for live kinds.
+        # Legacy pose messages (no "kind") are accepted as pose; unknown or
+        # inactive kinds (object_transform in 1b) are dropped here, before
+        # coalescing and before the applier, so they can never create an
+        # overlay or touch the graph. Pose coalescing is unchanged.
+        batch = [m for m in batch if interaction_registry.accepts(m)]
+        if not batch:
+            return
 
         # Coalesce: only the newest update per bone matters, but start/end
         # signals must keep their relative order.
