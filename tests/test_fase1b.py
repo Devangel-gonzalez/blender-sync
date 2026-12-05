@@ -825,7 +825,9 @@ def test_interaction_registry_blender():
 
     base = {"channel": "live_sync", "action": "update", "armature_uuid": "a", "bone_name": "b"}
     inbox.put(dict(base))  # legacy pose
-    inbox.put(dict(base, kind="pose"))  # explicit pose
+    # Use a different bone for the explicit-kind message: two updates for the
+    # same bone would (correctly) coalesce into one, which is tested below.
+    inbox.put(dict(base, kind="pose", bone_name="c"))  # explicit pose
     inbox.put(dict(base, kind="object_transform", object_uuid="o"))  # inactive
     inbox.put(dict(base, kind="unknown_kind"))  # unknown
     inbox.put(dict(base, channel="other"))  # wrong channel
