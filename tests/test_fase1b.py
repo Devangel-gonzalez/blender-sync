@@ -851,6 +851,163 @@ def test_interaction_registry_blender():
     check([m["action"] for m in applied] == ["start", "update", "end"], "AC-F1B-22: orden start/update/end preservado")
 
 
+# --- P1B-07 · VP-17 scripted pose capture -----------------------------------
+def _vp17_set_selection(bpy, armature, pbone, selected):
+    """Select/deselect the single pose bone across Blender versions."""
+    bone = pbone.bone
+    done = False
+    if hasattr(bone, "select_set"):
+        try:
+            bone.select_set(selected)
+            done = True
+        except Exception:
+            done = False
+    if not done and hasattr(bone, "select"):
+        try:
+            bone.select = selected
+            done = True
+        except Exception:
+            done = False
+    if not done:
+        bpy.ops.pose.select_all(action="SELECT" if selected else "DESELECT")
+    armature.data.bones.active = bone if selected else None
+    bpy.context.view_layer.update()
+
+def _vp17_build_armature(bpy):
+    """Minimal tracked armature with one pose bone, deterministic channels."""
+    # The harness does not register the whole addon; live_sync reads obj.uuid,
+    # so make sure the ID property exists (same declaration as __init__.py).
+    if not hasattr(bpy.types.ID, "uuid"):
+        bpy.types.ID.uuid = bpy.props.StringProperty(name="UUID", default="")
+
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+    for arm in list(bpy.data.armatures):
+        bpy.data.armatures.remove(arm)
+
+    data = bpy.data.armatures.new("VP17Armature")
+    armature = bpy.data.objects.new("VP17Armature", data)
+    bpy.context.scene.collection.objects.link(armature)
+    bpy.context.view_layer.objects.active = armature
+    armature.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bone = data.edit_bones.new("Bone")
+    bone.head = (0, 0, 0)
+    bone.tail = (0, 0, 1)
+    bpy.ops.object.mode_set(mode="POSE")
+    armature.uuid = "vp17-armature-uuid"
+
+    pbone = armature.pose.bones["Bone"]
+    pbone.rotation_mode = "XYZ"
+    pbone.location = (0, 0, 0)
+    pbone.rotation_euler = (0, 0, 0)
+    pbone.scale = (1, 1, 1)
+    _vp17_set_selection(bpy, armature, pbone, True)
+    bpy.context.scene.frame_current = 1
+    bpy.context.view_layer.update()
+    return armature, pbone
+
+
+def _vp17_capture(bpy, live_sync):
+    """Deterministic start/update/end capture (no modal operator, no network).
+
+    Session A: select -> pose change -> frame change -> deselect (end,
+    is_cancelled=False because bpy.data holds the moved pose).
+    Session B: select -> pose change -> restore -> finish (end,
+    is_cancelled=True because bpy.data matches the snapshot).
+    """
+    armature, pbone = _vp17_build_armature(bpy)
+    sent = []
+
+    class _FakeBroadcaster:
+        client_count = 1
+
+        def broadcast(self, message):
+            sent.append(dict(message))
+
+    broadcaster = _FakeBroadcaster()
+    streamer = live_sync.HostPoseStreamer()
+
+    # Session A
+    streamer._begin(broadcaster)
+    pbone.location = (0.25, 0, 0)
+    pbone.rotation_euler = (0.1, 0, 0)
+    bpy.context.view_layer.update()
+    streamer._update(broadcaster, force=True)
+    bpy.context.scene.frame_current = 5
+    bpy.context.view_layer.update()
+    streamer._update(broadcaster, force=True)
+    _vp17_set_selection(bpy, armature, pbone, False)
+    streamer._update_selection(broadcaster)
+    streamer.reset()
+
+    # Session B (cancellation / restoration)
+    pbone.location = (0, 0, 0)
+    pbone.rotation_euler = (0, 0, 0)
+    _vp17_set_selection(bpy, armature, pbone, True)
+    bpy.context.scene.frame_current = 1
+    bpy.context.view_layer.update()
+    streamer._begin(broadcaster)
+    pbone.location = (0.5, 0, 0)
+    bpy.context.view_layer.update()
+    streamer._update(broadcaster, force=True)
+    pbone.location = (0, 0, 0)
+    bpy.context.view_layer.update()
+    streamer._finish(broadcaster)
+
+    return sent
+
+
+def test_vp17_pose_capture_blender():
+    section("VP-17 · captura scripted de pose (P1B-07, AC-F1B-22)")
+
+    try:
+        import bpy
+    except ImportError:
+        print("  (sin bpy: captura omitida; ejecutar dentro de Blender)")
+        return
+
+    from multi_user import live_sync
+
+    messages = _vp17_capture(bpy, live_sync)
+    actions = [m.get("action") for m in messages]
+    check("start" in actions and "update" in actions and "end" in actions,
+          "VP-17: la captura contiene start/update/end")
+    check(all("kind" not in m for m in messages),
+          "VP-17: mensajes de pose sin campo kind (wire format legacy intacto)")
+
+    mandatory = {
+        "start": {"channel", "action", "armature_uuid", "bone_name", "frame"},
+        "update": {"channel", "action", "armature_uuid", "bone_name", "frame",
+                   "matrix_basis", "location", "rotation_mode", "rotation", "scale"},
+        "end": {"channel", "action", "armature_uuid", "bone_name", "frame", "is_cancelled"},
+    }
+    ok_fields = True
+    for m in messages:
+        req = mandatory.get(m.get("action"))
+        if req is None or not req.issubset(m.keys()):
+            ok_fields = False
+    check(ok_fields, "VP-17: campos obligatorios presentes por acción (sin campos nuevos obligatorios)")
+
+    entity = {(m.get("armature_uuid"), m.get("bone_name")) for m in messages}
+    check(entity == {("vp17-armature-uuid", "Bone")},
+          "VP-17: entidad (armature_uuid, bone_name) constante")
+    check(all(m.get("channel") == "live_sync" for m in messages),
+          "VP-17: canal live_sync en todos los mensajes")
+
+    updates = [m for m in messages if m.get("action") == "update"]
+    check(all(m.get("rotation_mode") == "XYZ" and len(m.get("rotation", ())) == 3 for m in updates),
+          "VP-17: rotation_mode/canales euler XYZ consistentes")
+    frames = {m.get("frame") for m in messages}
+    check(1 in frames and 5 in frames, "VP-17: cambio de frame observable en la captura")
+
+    ends = [m for m in messages if m.get("action") == "end"]
+    check(any(m.get("is_cancelled") is False for m in ends),
+          "VP-17: deselección con pose aplicada produce end is_cancelled=False")
+    check(any(m.get("is_cancelled") is True for m in ends),
+          "VP-17: cancelación/restauración produce end is_cancelled=True")
+
+
 def main():
     workdir = bootstrap()
     print(f"Staged package at {workdir}")
@@ -866,6 +1023,7 @@ def main():
         test_presence_non_invasive_blender()
         test_interaction_registry_static()
         test_interaction_registry_blender()
+        test_vp17_pose_capture_blender()
     except Exception:
         traceback.print_exc()
         _failures.append("unhandled exception (see traceback above)")

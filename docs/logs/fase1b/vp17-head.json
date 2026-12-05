@@ -1,0 +1,281 @@
+{
+  "blender": "5.2.0 LTS",
+  "messages": [
+    {
+      "action": "start",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 1
+    },
+    {
+      "action": "update",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 1,
+      "location": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "matrix_basis": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation_mode": "XYZ",
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "action": "update",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 1,
+      "location": [
+        0.25,
+        0.0,
+        0.0
+      ],
+      "matrix_basis": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.25
+        ],
+        [
+          0.0,
+          0.9950041770935059,
+          -0.0998334214091301,
+          0.0
+        ],
+        [
+          0.0,
+          0.0998334214091301,
+          0.9950041770935059,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "rotation": [
+        0.10000000149011612,
+        0.0,
+        0.0
+      ],
+      "rotation_mode": "XYZ",
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "action": "update",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 5,
+      "location": [
+        0.25,
+        0.0,
+        0.0
+      ],
+      "matrix_basis": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.25
+        ],
+        [
+          0.0,
+          0.9950041770935059,
+          -0.0998334214091301,
+          0.0
+        ],
+        [
+          0.0,
+          0.0998334214091301,
+          0.9950041770935059,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "rotation": [
+        0.10000000149011612,
+        0.0,
+        0.0
+      ],
+      "rotation_mode": "XYZ",
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "action": "end",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 5,
+      "is_cancelled": false
+    },
+    {
+      "action": "start",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 1
+    },
+    {
+      "action": "update",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 1,
+      "location": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "matrix_basis": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation_mode": "XYZ",
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "action": "update",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 1,
+      "location": [
+        0.5,
+        0.0,
+        0.0
+      ],
+      "matrix_basis": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.5
+        ],
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation_mode": "XYZ",
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "action": "end",
+      "armature_uuid": "vp17-armature-uuid",
+      "bone_name": "Bone",
+      "channel": "live_sync",
+      "frame": 1,
+      "is_cancelled": true
+    }
+  ],
+  "repo": "C:\\Users\\israe\\Desktop\\add-on-multi-user-v0.8.2"
+}
