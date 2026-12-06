@@ -2,19 +2,20 @@
 
 **Especificación de requisitos de software**
 
-| Campo                        | Valor                                                                                                                                                                                                                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Documento                    | SRS-PLAYBLAST-001                                                                                                                                                                                                                                                                                                         |
-| Versión                      | **2.2** — línea base estable + enmiendas ADR-001                                                                                                                                                                                                                                                                          |
-| Fecha                        | 28 de noviembre de 2026                                                                                                                                                                                                                                                                                                   |
-| Estado                       | **Revisado y cerrado por el mantenedor.** 21 decisiones aplicadas y aprobadas, más 5 aclaraciones de su revisión final (changelog 36–40). **v2.1.1: dos correcciones factuales posteriores al cierre (changelog 41–42), sin cambio de requisitos ni de decisiones; el SRS sigue cerrado.** Sustituye íntegramente a la v1 |
-| Enmiendas ADR-001            | **v2.2**: Live Sync de `object_transform`, incorporación no destructiva, presencia/playhead no invasivo y criterios SRS AC-15…AC-19                                                                                                                                                                                       |
-| Producto                     | True Level: Playblast · versión 1.0.0                                                                                                                                                                                                                                                                                     |
-| Mantenedor                   | Soilent                                                                                                                                                                                                                                                                                                                   |
-| Release especificada         | **R1 = 1.0.0**                                                                                                                                                                                                                                                                                                            |
-| Documento de diseño asociado | `TDD-PLAYBLAST-001.md`                                                                                                                                                                                                                                                                                                    |
-| Registro de decisiones       | `Decisiones_SRS-v2.md` (DEC-01…DEC-21) · `Contradicciones_decisiones.md` (CT-01…CT-10)                                                                                                                                                                                                                                    |
-| Código de referencia         | `f00d655`                                                                                                                                                                                                                                                                                                                 |
+| Campo                        | Valor                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Documento                    | SRS-PLAYBLAST-001                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Versión                      | **2.3** — línea base estable + enmiendas ADR-001 + enmienda D-60 (Action temporal de pose)                                                                                                                                                                                                                                                                                                                                                                                   |
+| Fecha                        | 28 de noviembre de 2026                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Estado                       | **Revisado y cerrado por el mantenedor.** 21 decisiones aplicadas y aprobadas, más 5 aclaraciones de su revisión final (changelog 36–40). **v2.1.1: dos correcciones factuales posteriores al cierre (changelog 41–42), sin cambio de requisitos ni de decisiones; el SRS sigue cerrado.** Sustituye íntegramente a la v1. **v2.3: enmienda D-60 aprobada por el mantenedor** (Action temporal de pose cuando no hay Action utilizable); revierte E-09 en el caso sin Action |
+| Enmiendas ADR-001            | **v2.2**: Live Sync de `object_transform`, incorporación no destructiva, presencia/playhead no invasivo y criterios SRS AC-15…AC-19                                                                                                                                                                                                                                                                                                                                          |
+| Enmienda D-60                | **v2.3**: Action temporal de pose sin Action utilizable; solo keyframe real del Host por porcelain lo vuelve permanente                                                                                                                                                                                                                                                                                                                                                      |
+| Producto                     | True Level: Playblast · versión 1.0.0                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Mantenedor                   | Soilent                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Release especificada         | **R1 = 1.0.0**                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Documento de diseño asociado | `TDD-PLAYBLAST-001.md`                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Registro de decisiones       | `Decisiones_SRS-v2.md` (DEC-01…DEC-21) · `Contradicciones_decisiones.md` (CT-01…CT-10)                                                                                                                                                                                                                                                                                                                                                                                       |
+| Código de referencia         | `f00d655`                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 ---
 
@@ -267,12 +268,12 @@ El addon base trae controles que no fueron diseñados para este producto. Se doc
 - El hueso debe continuar animándose normalmente dentro del bucle del Cliente.
 - La edición del Host se manifiesta como un keyframe temporal insertado o sobrepuesto en el frame específico donde el Host está trabajando.
 
-#### 3.3 NO USAR ACTION SWAPPING
+#### 3.3 NO USAR ACTION SWAPPING (con excepción D-60)
 
-- NO se debe crear una Acción vacía temporal ni intercambiar Acciones (animation_data.action).
-- NO se debe reemplazar la Acción original del Cliente por otra Acción.
-- NO se debe desconectar la Acción original del Armature durante la edición interactiva.
-- Los keyframes temporales se insertan o sobreescriben dentro de la Acción existente del Cliente.
+- NO se debe hacer Action swapping cuando existe un Action utilizable: no intercambiar Acciones (`animation_data.action`), no reemplazar la Acción original del Cliente por otra Acción, no desconectar la Acción original del Armature durante la edición interactiva.
+- Los keyframes temporales se insertan o sobreescriben dentro del Action utilizable existente del Cliente.
+- **Excepción D-60:** cuando la armadura no tiene animación utilizable (sin Action asignada, o Action/slot que no la anima), el Cliente crea un **Action temporal con keyframes temporales**. No es swapping porque no hay Action original que reemplazar; se elimina en la limpieza y solo se vuelve permanente si el Host inserta un keyframe real que llega por porcelain.
+- El Action temporal es local del Cliente, nunca se publica y no debe dejar datablocks huérfanos.
 
 #### 3.4 NO CREAR KEYFRAMES MASIVOS
 
@@ -310,7 +311,7 @@ El addon base trae controles que no fueron diseñados para este producto. Se doc
 - Por tanto, **queda prohibido** cualquier mecanismo que fuerce `hide_select` sobre los objetos del Cliente en función de quién los posee o de si son de solo lectura. Un temporizador que reescriba `obj.hide_select` periódicamente según la propiedad viola este requisito.
 - El Cliente puede además activar y desactivar físicas de terceros (por ejemplo Wiggle Bones) para evaluar su resultado. **El resultado de esa evaluación nunca se commitea ni se pushea.**
 
-**Físicas y keyframe temporal: no hay conflicto, por diseño.** Las físicas actúan **sobre** los keyframes ya insertados, no en su lugar. El keyframe temporal es un keyframe real dentro del Action existente (§3.3), así que la simulación lo toma como objetivo exactamente igual que tomaría un keyframe confirmado. El principio es el mismo que en Blender vanilla: con un hueso padre sin físicas y un hijo con físicas **y con keyframes**, al mover el padre el hijo combina correctamente lo que dicen los keyframes con lo que dice la física. **El overlay hereda ese comportamiento sin necesidad de ningún mecanismo especial.**
+**Físicas y keyframe temporal: no hay conflicto, por diseño.** Las físicas actúan **sobre** los keyframes ya insertados, no en su lugar. El keyframe temporal es un keyframe real dentro del Action existente o del Action temporal creado cuando no hay Action utilizable (§3.3, D-60), así que la simulación lo toma como objetivo exactamente igual que tomaría un keyframe confirmado. El principio es el mismo que en Blender vanilla: con un hueso padre sin físicas y un hijo con físicas **y con keyframes**, al mover el padre el hijo combina correctamente lo que dicen los keyframes con lo que dice la física. **El overlay hereda ese comportamiento sin necesidad de ningún mecanismo especial.**
 
 **Interacción vanilla conocida, no defecto de este producto.** Si se activan físicas en el **mismo hueso que se está transformando**, hay flickering: la física interfiere con la posición a la que el usuario quiere llevar el hueso. Ocurre igual **sin** el addon instalado. No se corrige aquí y no se considera un fallo de Playblast.
 
@@ -612,7 +613,7 @@ En el Cliente, la transformación recibida se manifiesta como un keyframe tempor
 1. El Cliente está reproduciendo su animación en bucle normalmente.
 2. Recibe la señal "start".
 3. Identifica el hueso y el frame del Host.
-4. Guarda en memoria los valores originales del keyframe existente en ese frame (si existe) y anota qué curvas tuvo que crear. Esto es necesario para poder restaurar la animación al cerrarse el stream.
+4. Guarda en memoria los valores originales del keyframe existente en ese frame (si existe) y anota qué Action/slot/curvas tuvo que crear (§5.6, D-60). Esto es necesario para poder restaurar la animación al cerrarse el stream.
 5. Prepara el estado para recibir actualizaciones.
 
 **Paso 2: Recepción de señales "update"**
@@ -692,10 +693,18 @@ La animación del Cliente sí se modifica temporalmente durante la edición inte
 >
 > Esta característica ya funcionaba antes de que existiera el TDD. Se escribe como requisito precisamente para que una futura «limpieza» no la elimine creyendo que mejora algo.
 
+**Caso D: NO existe Action utilizable (D-60)**
+
+1. Si la armadura no tiene Action asignada, o la Action/slot asignada no anima la armadura, el sistema crea un Action temporal para esa armadura, con un slot y channelbag utilizables.
+2. Crea las curvas F necesarias e inserta/actualiza un keyframe temporal por hueso seleccionado en el frame del Host.
+3. Registra la procedencia del Action temporal, slot y curvas creadas.
+4. Mientras el hueso siga seleccionado, el overlay persiste. Al deseleccionar/cancelar/desconectar sin keyframe real, se elimina el Action temporal y se restaura `animation_data.action` a su estado previo.
+5. Si el Host inserta un keyframe real, el dato durable llega por porcelain y reemplaza al temporal; el keyframe queda permanente. Confirmar G/R/S sin keyear no lo vuelve permanente.
+
 **Restauración:**
 
-- Si el Host cancela: en el Caso A se restaura el valor respaldado; en el Caso B se elimina el punto insertado; en el Caso C se elimina además la curva creada **si queda vacía**.
-- Si el Host confirma y deselecciona: en R1 se restaura igualmente (§5.4 paso 4b). Si llega un commit/push real, sus datos se aplican como definitivos.
+- Si el Host cancela: en el Caso A se restaura el valor respaldado; en el Caso B se elimina el punto insertado; en el Caso C se elimina además la curva creada **si queda vacía**; en el Caso D se elimina el Action temporal completo.
+- Si el Host confirma y deselecciona: en R1 se restaura igualmente (§5.4 paso 4b). Si llega un commit/push real, sus datos se aplican como definitivos. En el Caso D, si llegó un keyframe real por porcelain, se conserva el dato durable.
 - Los respaldos guardan **solo datos simples** (valores, fotogramas, handles), nunca referencias vivas a curvas o keyframes: esas referencias quedan inválidas en cuanto el repositorio reconstruye el Action.
 
 #### 5.7 Formato del Mensaje TCP (Canal Live Sync)
@@ -940,7 +949,7 @@ _Auto-keying sigue fuera del alcance de R1 (§0.2); este requisito no lo incorpo
 1. NO pausar el timeline del Cliente. El Cliente siempre controla la reproducción de su propio timeline, normalmente en bucle. No ejecutar `is_animation_playing = False` ni `frame_set()` en el Cliente como parte del flujo de Live Sync.
 2. NO silenciar (`mute`) las Curvas F del hueso editado. No usar `fcurve.mute = True`. El hueso debe seguir animándose.
 3. NO congelar ni desconectar el hueso editado de la animación del Cliente.
-4. NO usar Action Swapping. No crear Acciones vacías temporales. No intercambiar `animation_data.action`. No reemplazar la Acción original del Cliente.
+4. NO usar Action Swapping cuando existe un Action utilizable. No intercambiar `animation_data.action` ni reemplazar la Acción original del Cliente. **Excepción D-60:** sin Action utilizable, crear Action temporal con keyframes temporales, local y limpiable; solo un keyframe real del Host por porcelain lo vuelve permanente.
 5. NO crear keyframes en cada frame del bucle del Cliente. Solo se manipula UN keyframe temporal por hueso editado, ubicado en el frame específico del Host.
 6. NO usar `bone.keyframe_insert()` estándar. Usar `fcurve.keyframe_points.insert()` con `options={'FAST'}`.
 7. NO usar hilos de Python (`threading`) para acceder a datos de `bpy.data`. Usar `bpy.app.timers` o handlers nativos de Blender.
@@ -988,9 +997,11 @@ Cuando se hace commit/push constante, conviene priorizar datablocks ligeros y re
 2. **Host confirma la transformación (clic izquierdo / Enter)**: la confirmación **no cierra el stream**; el overlay sigue vivo mientras el hueso siga seleccionado. Al deseleccionar, el Cliente restaura el overlay (§5.4). Si el Host insertó un keyframe, el commit/push real por porcelain trae el dato definitivo y el Cliente lo aplica.
 3. **Host cambia de frame mientras edita**: Si el Host se mueve a otro frame durante la edición interactiva, el keyframe temporal en el Cliente debe moverse al nuevo frame. Se debe eliminar el keyframe del frame anterior y crear/actualizar uno en el nuevo frame. Los valores originales del frame anterior deben restaurarse.
 4. **Múltiples huesos seleccionados simultáneamente**: **caso normal de trabajo, requisito normativo de R1**, no robustez hipotética. Se mantiene un overlay independiente por hueso, con su propio respaldo y su propio ciclo de `"start"`/`"update"`/`"end"`. La selección puede cambiar en caliente sin cerrar el stream. Que Blender solo permita una transformación interactiva a la vez no reduce el número de huesos que pueden estar transmitiéndose.
-5. **Cliente sin Acción utilizable**: si la armadura del Cliente no tiene Acción asignada, o no hay un contenedor de curvas donde keyear, el sistema **conduce el hueso directamente**, guardando su matriz previa para poder restaurarla de forma reversible. **No crea ninguna Acción.** La opción de crear una Acción que la v1 admitía queda **descartada para R1**: añadiría datos al `.blend` del Cliente y tensionaría §3.3.
+5. **Cliente sin Acción utilizable (D-60)**: si la armadura del Cliente no tiene Acción asignada, o la Acción/slot asignada no anima la armadura, el sistema **crea un Action temporal** con un slot utilizable, las curvas F necesarias y **keyframes temporales** en el frame del Host. El comportamiento es coherente con el caso en que sí existe Action: el overlay vive mientras el hueso siga seleccionado.
 
-   **Precisión importante para el diagnóstico.** El overlay **no crea datablocks Action en ningún caso**. Lo que sí crea son **curvas F dentro de un Action que ya existe** (§5.6, Caso C). Si en el Cliente «aparece un Action» al seleccionar el Host un hueso, ese Action llegó por **replicación** desde el Host, no lo fabricó el overlay. Y si la armadura no tiene ningún Action utilizable, **no aparece keyframe temporal alguno**: se conduce el hueso directamente y debe quedar registrado en el log, porque es lo primero que hay que comprobar cuando un visor reporta «la pose nunca aparece».
+   **Ciclo de vida:** al deseleccionar/cancelar/desconectar sin keyframe real, el Action temporal se elimina y se restaura `animation_data.action` a su estado previo. Solo se vuelve permanente cuando el Host inserta un keyframe real y ese dato llega por porcelain. Confirmar G/R/S sin keyear no lo vuelve permanente. El Action temporal es local del Cliente, nunca se publica y no deja huérfanos.
+
+   **Precisión para el diagnóstico:** el overlay **sí crea un Action temporal** cuando no hay Action utilizable (D-60). Si en el Cliente «aparece un Action» al seleccionar el Host un hueso, puede ser el Action temporal del overlay o un Action replicado desde el Host; se distingue por procedencia. Si no hay Action utilizable, **sí aparece keyframe temporal** dentro del Action temporal.
 
 6. **Host edita un frame donde no existe keyframe previo, o un canal sin curva F**: comportamiento esperado y normal. Ver §5.6, Casos B y C. El Caso C —la curva no existe— es requisito explícito de R1 y está protegido contra la poda.
 7. **Host edita un frame donde SÍ existe keyframe previo**: El Cliente debe guardar el valor original del keyframe existente antes de sobrescribirlo con el valor temporal. Al cancelar, restaura el valor original. Al confirmar, el commit/push real reemplaza el dato.
@@ -1078,7 +1089,7 @@ true_level_playblast/
 
 - El stream se abre por **selección** de huesos en Modo Pose, no por arrastre. Admite **varios huesos de varias armaduras** a la vez.
 - La pose en curso se lee con `evaluated_get(depsgraph)` y viaja por un **canal TCP propio** en el puerto base+1, a 60 Hz, como **canales crudos más el modo de rotación** — no como matriz, para no perder vueltas completas.
-- En el Cliente se manifiesta como **un keyframe temporal por hueso**, en el frame del Host, insertado o sobreescrito **dentro del Action existente**. Si la curva F del canal no existe, **se crea** y se registra su procedencia.
+- En el Cliente se manifiesta como **un keyframe temporal por hueso**, en el frame del Host, insertado o sobreescrito **dentro del Action existente o del Action temporal creado cuando no hay Action utilizable (D-60)**. Si la curva F del canal no existe, **se crea** y se registra su procedencia.
 - El overlay **persiste mientras el hueso siga seleccionado**: la ventana de decisión del usuario es la selección misma. Al deseleccionar, R1 **restaura siempre**. No quedan fantasmas.
 - El hueso **no** se silencia, **no** se congela, **no** se desconecta de su Action, y el timeline del Cliente **no** se pausa.
 
@@ -1109,9 +1120,9 @@ Serie documental del SRS. No confundir con los criterios técnicos `TDD AC-15…
 
 ### 13. TRAZABILIDAD Y CONTROL DE CAMBIOS
 
-#### 13.1 Changelog v1 → v2.2
+#### 13.1 Changelog v1 → v2.3
 
-Las filas **1–35** corresponden a la v2.0 (16 nov 2026). Las filas **36–40** son la v2.1: aclaraciones de la revisión final del mantenedor, sin cambio de comportamiento ni decisiones nuevas. Las filas **41–42** son la **v2.1.1**: correcciones factuales, no requisitos. Las filas **43–47** son la **v2.2**: enmiendas aprobadas del ADR-ARQUITECTURA-OBJETIVO-001.
+Las filas **1–35** corresponden a la v2.0 (16 nov 2026). Las filas **36–40** son la v2.1: aclaraciones de la revisión final del mantenedor, sin cambio de comportamiento ni decisiones nuevas. Las filas **41–42** son la **v2.1.1**: correcciones factuales, no requisitos. Las filas **43–47** son la **v2.2**: enmiendas aprobadas del ADR-ARQUITECTURA-OBJETIVO-001. La fila **48** es la **v2.3**: enmienda D-60 (Action temporal de pose sin Action utilizable).
 
 | #   | Cambio                                                                                                                                                                                                                                                                                                                                                                                                                                  | Decisión                                     |
 | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
@@ -1163,6 +1174,7 @@ Las filas **1–35** corresponden a la v2.0 (16 nov 2026). Las filas **36–40**
 | 45 | §3.1: presencia/playhead como metadata no invasiva; mostrar frame remoto no autoriza mover el timeline local | ADR-001, D-58 |
 | 46 | §12.1: criterios de aceptación SRS AC-15…AC-19 | ADR-001 |
 | 47 | §7: restricciones extendidas a `object_transform`; porcelain no es canal de arrastre continuo | ADR-001, D-52/D-56/D-57 |
+| 48 | §3.3, §5.4, §5.6, §7.4, §9.5, §12 y §13.3: **D-60**. Sin Action utilizable, el overlay crea Action temporal + slot + curvas F + keyframe temporal; solo keyframe real del Host por porcelain lo vuelve permanente. Revierte E-09 en el caso sin Action. Solo pose; `object_transform` queda fuera de esta enmienda | D-60 |
 
 #### 13.2 Correcciones factuales aplicadas
 
@@ -1188,22 +1200,22 @@ Erratas y datos desactualizados verificados contra el código. No requirieron de
 
 **Verificación previa**: no queda ningún residuo de ZMQ/ZeroMQ en el documento. El precedente que motivó esta limpieza —una decisión ya tomada que el SRS no reflejaba— queda cubierto por §0.1 y por esta tabla.
 
-#### 13.3 Restricciones protegidas sin cambio
+#### 13.3 Restricciones protegidas (actualizadas por D-60)
 
-Se verificaron en el código y se conservan **intactas**. La limpieza no las ha debilitado:
+Se verificaron en el código y se conservan **intactas**, salvo la excepción explícita D-60 en §3.3. La limpieza no las ha debilitado:
 
-| Sección | Restricción                                                                           |
-| ------- | ------------------------------------------------------------------------------------- |
-| §3.1    | No pausar el timeline del Cliente; ni `is_animation_playing = False` ni `frame_set()` |
-| §3.2    | No `fcurve.mute`; no congelar ni desconectar el hueso                                 |
-| §3.3    | No Action swapping; no crear Acción vacía; no desconectar el Action original          |
-| §3.4    | Un keyframe temporal por hueso; se actualiza, no se recrea                            |
-| §3.6    | `insert(..., options={'FAST'})`; canal directo sin porcelain                          |
-| §3.7    | Nada de `threading` sobre `bpy.data`; timers y handlers nativos                       |
-| §5.9    | Lectura por `evaluated_get(depsgraph)`                                                |
-| §7.8    | No commit/push por porcelain durante el arrastre                                      |
-| §9.3    | Cambio de frame a mitad de edición: mover el overlay y restaurar el frame anterior    |
-| §6.4    | Orden `end` → limpiar → aplicar datos del repositorio                                 |
+| Sección | Restricción                                                                                                                        |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| §3.1    | No pausar el timeline del Cliente; ni `is_animation_playing = False` ni `frame_set()`                                              |
+| §3.2    | No `fcurve.mute`; no congelar ni desconectar el hueso                                                                              |
+| §3.3    | No Action swapping con Action utilizable; excepción D-60: Action temporal sin Action utilizable; no desconectar el Action original |
+| §3.4    | Un keyframe temporal por hueso; se actualiza, no se recrea                                                                         |
+| §3.6    | `insert(..., options={'FAST'})`; canal directo sin porcelain                                                                       |
+| §3.7    | Nada de `threading` sobre `bpy.data`; timers y handlers nativos                                                                    |
+| §5.9    | Lectura por `evaluated_get(depsgraph)`                                                                                             |
+| §7.8    | No commit/push por porcelain durante el arrastre                                                                                   |
+| §9.3    | Cambio de frame a mitad de edición: mover el overlay y restaurar el frame anterior                                                 |
+| §6.4    | Orden `end` → limpiar → aplicar datos del repositorio                                                                              |
 
 #### 13.4 Pendientes que este SRS no cierra
 
@@ -1225,4 +1237,4 @@ Se verificaron en el código y se conservan **intactas**. La limpieza no las ha 
 
 ---
 
-_Fin del SRS v2.2. Documento aprobado por el mantenedor tras las 21 decisiones de `Decisiones_SRS-v2.md` y las 10 contradicciones resueltas en `Contradicciones_decisiones.md`. El apéndice no normativo de la v1 se ha trasladado a `ROADMAP.md`._
+_Fin del SRS v2.3. Documento aprobado por el mantenedor tras las 21 decisiones de `Decisiones_SRS-v2.md` y las 10 contradicciones resueltas en `Contradicciones_decisiones.md`. El apéndice no normativo de la v1 se ha trasladado a `ROADMAP.md`._
