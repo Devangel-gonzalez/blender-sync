@@ -852,8 +852,15 @@ def test_interaction_registry_blender():
 
 
 # --- P1B-07 · VP-17 scripted pose capture -----------------------------------
+
+
 def _vp17_set_selection(bpy, armature, pbone, selected):
-    """Select/deselect the single pose bone across Blender versions."""
+    """Select/deselect the single pose bone across Blender versions.
+
+    Blender 5.x removed the ``Bone.select`` property. Prefer ``select_set``
+    when present, then the legacy ``select`` property, then the stable pose
+    operator as a last resort. There is exactly one bone in this scene.
+    """
     bone = pbone.bone
     done = False
     if hasattr(bone, "select_set"):
@@ -872,6 +879,7 @@ def _vp17_set_selection(bpy, armature, pbone, selected):
         bpy.ops.pose.select_all(action="SELECT" if selected else "DESELECT")
     armature.data.bones.active = bone if selected else None
     bpy.context.view_layer.update()
+
 
 def _vp17_build_armature(bpy):
     """Minimal tracked armature with one pose bone, deterministic channels."""
