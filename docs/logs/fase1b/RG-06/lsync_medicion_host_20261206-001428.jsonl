@@ -1,0 +1,22 @@
+{"t": 0, "n": {"ticks": 53, "update_ms": 3.5895006731152534, "update_calls": 53, "tick_ms": 11.379600735381246, "tick_gap_ms_max": 42.039900086820126, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 1, "n": {"tick_gap_ms_max": 20.774600096046925, "ticks": 55, "update_ms": 3.7853987887501717, "update_calls": 55, "tick_ms": 12.123700464144349, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 2, "n": {"tick_gap_ms_max": 21.801899885758758, "ticks": 55, "update_ms": 3.6492999643087387, "update_calls": 55, "tick_ms": 11.453198501840234, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 3, "n": {"tick_gap_ms_max": 26.139599969610572, "ticks": 53, "update_ms": 3.5892995074391365, "update_calls": 53, "tick_ms": 11.605099774897099, "broadcasts": 9, "outbound_max": 1}, "marks": ["reposo"]}
+{"t": 4, "n": {"tick_gap_ms_max": 21.728100022301078, "ticks": 54, "update_ms": 3.7227992434054613, "update_calls": 54, "tick_ms": 11.580300284549594, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 5, "n": {"tick_gap_ms_max": 21.049999864771962, "ticks": 53, "update_ms": 3.708000760525465, "update_calls": 53, "tick_ms": 11.345199774950743, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 6, "n": {"tick_gap_ms_max": 21.074800053611398, "ticks": 53, "update_ms": 3.5684998147189617, "update_calls": 53, "tick_ms": 11.093300068750978, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 7, "n": {"tick_gap_ms_max": 33.306899946182966, "ticks": 53, "update_ms": 3.7636994384229183, "update_calls": 53, "tick_ms": 11.798998573794961, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 8, "n": {"tick_gap_ms_max": 22.107400000095367, "ticks": 55, "update_ms": 3.6931002978235483, "update_calls": 55, "tick_ms": 11.51210069656372, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 9, "n": {"tick_gap_ms_max": 18.257300136610866, "ticks": 55, "update_ms": 3.80169996060431, "update_calls": 55, "tick_ms": 11.57999993301928, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 10, "n": {"tick_gap_ms_max": 18.325300188735127, "ticks": 56, "update_ms": 3.9430009201169014, "update_calls": 56, "tick_ms": 12.082900386303663, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 11, "n": {"tick_gap_ms_max": 18.35470017977059, "ticks": 55, "update_ms": 3.6301007494330406, "update_calls": 55, "tick_ms": 11.452199425548315, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 12, "n": {"tick_gap_ms_max": 18.281000200659037, "ticks": 56, "broadcasts": 10, "outbound_max": 2, "update_ms": 3.7365006282925606, "update_calls": 56, "tick_ms": 11.62810018286109}, "marks": []}
+{"t": 13, "n": {"tick_gap_ms_max": 18.440299900248647, "ticks": 56, "update_ms": 3.6971995141357183, "update_calls": 56, "tick_ms": 11.706100078299642, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 14, "n": {"tick_gap_ms_max": 18.2759000454098, "ticks": 56, "update_ms": 3.784599481150508, "update_calls": 56, "tick_ms": 11.963999131694436, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 15, "n": {"tick_gap_ms_max": 18.35280004888773, "ticks": 55, "broadcasts": 10, "outbound_max": 1, "update_ms": 3.7596002221107483, "update_calls": 55, "tick_ms": 11.601499281823635}, "marks": []}
+{"t": 16, "n": {"tick_gap_ms_max": 21.902000065892935, "ticks": 56, "update_ms": 3.6272997967898846, "update_calls": 56, "tick_ms": 11.419399874284863, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 17, "n": {"tick_gap_ms_max": 27.09989994764328, "ticks": 53, "update_ms": 3.5608005709946156, "update_calls": 53, "tick_ms": 11.442799353972077, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 18, "n": {"tick_gap_ms_max": 30.082799959927797, "ticks": 55, "update_ms": 3.7648999132215977, "update_calls": 55, "tick_ms": 12.257599039003253, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 19, "n": {"tick_gap_ms_max": 20.021599950268865, "ticks": 55, "broadcasts": 10, "outbound_max": 1, "update_ms": 3.856099210679531, "update_calls": 55, "tick_ms": 12.204799801111221}, "marks": []}
+{"t": 20, "n": {"tick_gap_ms_max": 18.300600117072463, "ticks": 15, "update_ms": 0.9862007573246956, "update_calls": 15, "tick_ms": 3.4590999130159616, "broadcasts": 2, "outbound_max": 1}, "marks": []}
+{"kind": "summary", "role": "host", "module": "bl_ext.user_default.true_level_playblast.live_sync", "seconds": 21, "marks": [{"t": 3.299, "label": "reposo"}], "t0_wall": 1796541268.905531, "t0_iso": "2026-12-06 00:14:28", "blender": "5.2.0 LTS"}

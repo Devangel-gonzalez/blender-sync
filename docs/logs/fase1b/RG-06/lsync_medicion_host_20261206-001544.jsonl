@@ -1,0 +1,19 @@
+{"t": 0, "n": {"ticks": 54, "update_ms": 3.6497004330158234, "update_calls": 54, "tick_ms": 11.776200262829661, "tick_gap_ms_max": 27.173099806532264, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 1, "n": {"tick_gap_ms_max": 41.24510008841753, "ticks": 52, "update_ms": 3.6102004814893007, "update_calls": 52, "tick_ms": 11.637199902907014, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 2, "n": {"tick_gap_ms_max": 21.067700115963817, "ticks": 55, "update_ms": 3.6625999491661787, "update_calls": 55, "tick_ms": 11.65179954841733, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 3, "n": {"tick_gap_ms_max": 20.15740005299449, "ticks": 55, "update_ms": 3.756799967959523, "update_calls": 55, "tick_ms": 12.069600634276867, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 4, "n": {"tick_gap_ms_max": 21.04040002450347, "ticks": 56, "update_ms": 3.7908998783677816, "update_calls": 55, "tick_ms": 11.740000452846289, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 5, "n": {"broadcasts": 10, "outbound_max": 1, "update_ms": 3.8118986412882805, "update_calls": 55, "tick_ms": 11.610499350354075, "tick_gap_ms_max": 23.989700013771653, "ticks": 54}, "marks": ["drag_hueso"]}
+{"t": 6, "n": {"tick_gap_ms_max": 26.072799926623702, "ticks": 53, "update_ms": 3.588300896808505, "update_calls": 53, "tick_ms": 11.204298818483949, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 7, "n": {"tick_gap_ms_max": 21.63750003091991, "ticks": 54, "update_ms": 3.6631992552429438, "update_calls": 54, "tick_ms": 11.37210032902658, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 8, "n": {"tick_gap_ms_max": 31.16689994931221, "ticks": 48, "update_ms": 16.242600744590163, "update_calls": 48, "tick_ms": 23.00310041755438, "broadcasts": 15, "outbound_max": 4}, "marks": []}
+{"t": 9, "n": {"tick_gap_ms_max": 32.279100036248565, "ticks": 41, "update_ms": 12.394300429150462, "update_calls": 41, "tick_ms": 18.387299729511142, "broadcasts": 19, "outbound_max": 4}, "marks": []}
+{"t": 10, "n": {"tick_gap_ms_max": 33.57490012422204, "ticks": 45, "update_ms": 16.65070024318993, "update_calls": 44, "tick_ms": 23.00119958817959, "broadcasts": 21, "outbound_max": 4}, "marks": []}
+{"t": 11, "n": {"broadcasts": 11, "outbound_max": 3, "update_ms": 7.862500147894025, "update_calls": 50, "tick_ms": 15.092400135472417, "tick_gap_ms_max": 32.117600087076426, "ticks": 49}, "marks": []}
+{"t": 12, "n": {"tick_gap_ms_max": 33.457000041380525, "ticks": 43, "broadcasts": 32, "outbound_max": 4, "update_ms": 33.83710072375834, "update_calls": 43, "tick_ms": 39.505401160568}, "marks": []}
+{"t": 13, "n": {"tick_gap_ms_max": 32.27510000579059, "ticks": 40, "broadcasts": 28, "outbound_max": 5, "update_ms": 26.179400039836764, "update_calls": 40, "tick_ms": 31.29800036549568}, "marks": []}
+{"t": 14, "n": {"tick_gap_ms_max": 31.933299964293838, "ticks": 40, "broadcasts": 29, "outbound_max": 5, "update_ms": 30.58269922621548, "update_calls": 40, "tick_ms": 35.607699770480394}, "marks": []}
+{"t": 15, "n": {"tick_gap_ms_max": 36.618700018152595, "ticks": 50, "update_ms": 3.5101992543786764, "update_calls": 50, "tick_ms": 10.890900157392025, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 16, "n": {"tick_gap_ms_max": 19.879699917510152, "ticks": 55, "update_ms": 3.668400226160884, "update_calls": 55, "tick_ms": 12.556200381368399, "broadcasts": 9, "outbound_max": 1}, "marks": []}
+{"t": 17, "n": {"tick_gap_ms_max": 20.738799823448062, "ticks": 11, "update_ms": 0.7672000210732222, "update_calls": 11, "tick_ms": 2.6243003085255623, "broadcasts": 2, "outbound_max": 1}, "marks": []}
+{"kind": "summary", "role": "host", "module": "bl_ext.user_default.true_level_playblast.live_sync", "seconds": 18, "marks": [{"t": 5.756, "label": "drag_hueso"}], "t0_wall": 1796541344.8823395, "t0_iso": "2026-12-06 00:15:44", "blender": "5.2.0 LTS"}
