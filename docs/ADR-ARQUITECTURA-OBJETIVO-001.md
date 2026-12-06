@@ -1,18 +1,18 @@
 # ADR-ARQUITECTURA-OBJETIVO-001 · Arquitectura objetivo mantenible para True Level: Playblast
 
-| Campo                           | Valor                                                                                                                                                                                                                                                                                                                 |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Versión del documento           | **v1.3 · APROBADO · enmiendas consolidadas**                                                                                                                                                                                                                                                                          |
-| Estado                          | **APROBADO por el mantenedor · enmiendas normativas consolidadas en SRS v2.2, TDD v4.8, checklist v1.8 y diario 006**                                                                                                                                                                                                 |
-| Fecha                           | 2026-11-28                                                                                                                                                                                                                                                                                                            |
-| Historial                       | v1.0 propuesta inicial; v1.1 aclaraciones sobre `object_transform`, playheads, incorporación y versionado; v1.2 aprobación con fases separadas, retiro de `Reemplazar`, `Combinar` oculto en settings y casilla única de ajustes de tiempo; v1.3 consolidación de enmiendas aprobadas y estado documental actualizado |
-| Decisión de alcance             | **Opción A revisada aprobada**: R1 = Live Sync de pose + Live Sync de transformación de objetos + porcelain para datos definitivos                                                                                                                                                                                    |
-| Código funcional de referencia  | `blender-sync` `d62755a` · tag `r1-fase-01`                                                                                                                                                                                                                                                                           |
-| Commit documental de referencia | `3f1e9ef` · ADR v1.0 subido por el mantenedor                                                                                                                                                                                                                                                                         |
-| SRS de referencia               | `workspace-3/consolidated/SRS.md` v2.2                                                                                                                                                                                                                                                                                |
-| TDD de referencia               | `workspace-3/consolidated/TDD-PLAYBLAST-001.md` v4.8                                                                                                                                                                                                                                                                  |
-| Fase 1                          | Cerrada y verificada; sus guardas se conservan como red de seguridad inicial                                                                                                                                                                                                                                          |
-| Modificaciones realizadas       | ADR y propuesta marcados como aprobados/consolidados. Enmiendas aplicadas a SRS/TDD/checklist/diario en el workspace documental. No se modifica código ni se abren fases 1b/1c                                                                                                                                        |
+| Campo                           | Valor                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Versión del documento           | **v1.4 · APROBADO · enmienda D-60 consolidada**                                                                                                                                                                                                                                                                                                                                                                                |
+| Estado                          | **APROBADO por el mantenedor · enmiendas normativas consolidadas en SRS v2.3, TDD v4.9, checklist v1.20 y diario 025; D-60 aprobada**                                                                                                                                                                                                                                                                                          |
+| Fecha                           | 2026-11-28                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Historial                       | v1.0 propuesta inicial; v1.1 aclaraciones sobre `object_transform`, playheads, incorporación y versionado; v1.2 aprobación con fases separadas, retiro de `Reemplazar`, `Combinar` oculto en settings y casilla única de ajustes de tiempo; v1.3 consolidación de enmiendas aprobadas y estado documental actualizado; v1.4 enmienda D-60: Action temporal de pose sin Action utilizable, revierte E-09 en ese caso, solo pose |
+| Decisión de alcance             | **Opción A revisada aprobada**: R1 = Live Sync de pose + Live Sync de transformación de objetos + porcelain para datos definitivos                                                                                                                                                                                                                                                                                             |
+| Código funcional de referencia  | `blender-sync` `d62755a` · tag `r1-fase-01`                                                                                                                                                                                                                                                                                                                                                                                    |
+| Commit documental de referencia | `3f1e9ef` · ADR v1.0 subido por el mantenedor                                                                                                                                                                                                                                                                                                                                                                                  |
+| SRS de referencia               | `workspace-3/consolidated/SRS.md` v2.3                                                                                                                                                                                                                                                                                                                                                                                         |
+| TDD de referencia               | `workspace-3/consolidated/TDD-PLAYBLAST-001.md` v4.9                                                                                                                                                                                                                                                                                                                                                                           |
+| Fase 1 / 1b                     | Cerradas y verificadas; sus guardas se conservan como red de seguridad inicial. Fase 1c no abierta                                                                                                                                                                                                                                                                                                                             |
+| Modificaciones realizadas       | ADR y propuesta marcados como aprobados/consolidados. Enmiendas aplicadas a SRS/TDD/checklist/diario en el workspace documental. D-60 consolidada en SRS/TDD/ADR/checklist/diario/ancla. No se modifica código ni se abren fases                                                                                                                                                                                               |
 
 ---
 
@@ -43,7 +43,7 @@ schema declarativo
 
 con cambios mínimos y localizados en el núcleo y en los handlers existentes.
 
-La migración será **incremental**, no una reescritura. El comportamiento soportado de pose no debe cambiar. `object_transform` se añade como capacidad live de R1 con contrato análogo al de pose: selección, G/R/S, multi-objeto, keyframes definitivos por porcelain y previsualización reversible sin commits continuos durante el arrastre.
+La migración será **incremental**, no una reescritura. El comportamiento soportado de pose no debe cambiar, salvo la enmienda explícita D-60 (Action temporal cuando no hay Action utilizable). `object_transform` se añade como capacidad live de R1 con contrato análogo al de pose: selección, G/R/S, multi-objeto, keyframes definitivos por porcelain y previsualización reversible sin commits continuos durante el arrastre.
 
 Las correcciones de defectos ya exigidas por SRS/TDD, como fidelidad de visibilidad, siguen siendo obligaciones de R1.
 
@@ -576,15 +576,17 @@ Debe preservar:
 
 - no pausar ni seekear el timeline del Cliente;
 - no mutear curvas;
-- no action swapping;
+- no action swapping con Action utilizable; Action temporal permitido sin Action utilizable (D-60);
 - no keyframes masivos;
 - una entidad temporal por hueso/canal animado, no 60 keyframes nuevos por segundo;
 - limpieza al deseleccionar/desconectar;
 - invalidación segura cuando llega un apply durable;
-- procedencia de curvas inventadas;
+- procedencia de curvas y del Action temporal inventados;
 - multi-hueso y multi-armadura;
 - nombres exactos de hueso;
 - compatibilidad con físicas locales del Cliente.
+
+**D-60 (pose).** Si la armadura del Cliente no tiene Action utilizable, el overlay crea un Action temporal local, con slot y curvas F, e inserta keyframes temporales en el frame del Host. Al deseleccionar/cancelar/desconectar sin keyframe real se elimina y se restaura `animation_data.action`; solo un keyframe real del Host por porcelain lo vuelve permanente. No se publica y no deja huérfanos.
 
 ### 8.3 R1: object_transform
 
@@ -628,7 +630,7 @@ Reglas técnicas propuestas:
 8. El timeline del Cliente no se pausa ni se seekea automáticamente.
 9. La desambiguación pose/objeto debe ser explícita: transformación de hueso en Modo Pose usa `pose`; transformación de objeto a nivel Object usa `object_transform`.
 
-El mecanismo exacto de overlay para objetos —keyframe temporal, conducción directa reversible o híbrido según exista Action gobernante— se especificará en la enmienda del TDD. Este ADR fija el contrato observable y la prohibición de commits continuos.
+El mecanismo exacto de overlay para objetos —keyframe temporal, conducción directa reversible o híbrido según exista Action gobernante— se especificará en la enmienda del TDD. Este ADR fija el contrato observable y la prohibición de commits continuos. **D-60 es exclusiva de pose**; no prescribe el mecanismo de `object_transform`, que se decide en la fase 1c.
 
 ### 8.4 Contrato de adapter
 
@@ -861,7 +863,7 @@ Criterio:
 
 ```text
 mismos mensajes live de pose.
-mismo overlay.
+mismo overlay, salvo D-60 (Action temporal sin Action utilizable).
 misma restauración.
 misma invalidación.
 mismos keyframes definitivos por porcelain.
@@ -930,6 +932,8 @@ Estos criterios se proponen para la fase arquitectónica. No sustituyen los AC d
 | ADR-AC-16 | Cambios DD-03 llegan al Cliente incluso si hay hueso seleccionado, sin retirar protección de rendimiento |
 
 ### 12.4 Paridad de pose
+
+**Carve-out D-60.** El caso sin Action utilizable no se compara contra `r1-fase-01` porque el comportamiento cambia por diseño; su referencia normativa es D-60. El resto de la paridad de pose sigue siendo obligatoria.
 
 | ID        | Criterio                                                                                    |
 | --------- | ------------------------------------------------------------------------------------------- |
