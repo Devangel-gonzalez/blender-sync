@@ -529,9 +529,23 @@ def test_edge_cases(bpy, live_sync):
         "armature_uuid": "bare-armature-uuid", "bone_name": "Bone", "frame": 30,
         "matrix_basis": [[1, 0, 0, 3.0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
     })
+    # D-60: no usable Action -> a local temporary Action carries the overlay
+    # keyframe at the Host frame (the bone is no longer driven directly).
+    temp_action = bare.animation_data.action
+    temp_fc = (
+        action_fcurves(bpy, temp_action, bare).find(
+            'pose.bones["Bone"].location', index=0)
+        if temp_action is not None else None
+    )
     check(
-        abs(bone.matrix_basis.to_translation().x - 3.0) < 1e-4,
-        "no-Action armature driven directly",
+        temp_action is not None
+        and temp_action.name.startswith(live_sync.TEMP_ACTION_PREFIX)
+        and temp_fc is not None
+        and any(
+            abs(p.co.x - 30) < 1e-4 and abs(p.co.y - 3.0) < 1e-4
+            for p in temp_fc.keyframe_points
+        ),
+        "no-Action armature gets a temporary Action keyframe (D-60)",
     )
 
     applier2.apply({
@@ -539,11 +553,16 @@ def test_edge_cases(bpy, live_sync):
         "armature_uuid": "bare-armature-uuid", "bone_name": "Bone", "frame": 30,
         "is_cancelled": True,
     })
-    check(
-        live_sync.matrices_equal(bone.matrix_basis, original_matrix),
-        "no-Action armature restored exactly",
-    )
     applier2.cleanup()
+    check(
+        bare.animation_data.action is None
+        and live_sync.matrices_equal(bone.matrix_basis, original_matrix)
+        and not any(
+            a.name.startswith(live_sync.TEMP_ACTION_PREFIX)
+            for a in bpy.data.actions
+        ),
+        "no-Action temporary Action removed and state restored (D-60)",
+    )
 
 
 def test_streamer_idle(bpy, live_sync):

@@ -915,20 +915,20 @@ def _fcurve_container(action, armature):
     ``action.fcurves`` no longer exists there. Mirrors the version split in
     bl_types.bl_action so both agree on where curves live.
 
-    Returns None when there is no slot to key into, which callers treat as
-    "no usable Action" and fall back to driving the bone directly.
+    D-60 / KI-09: the only usable slot is the one the armature actually has
+    assigned (``animation_data.action_slot``). We deliberately do NOT fall
+    back to ``action.slots[0]``: that slot may belong to another ID, and
+    writing into its channelbag would produce keys nothing evaluates. When
+    there is no governing slot the caller treats the Action as unusable and
+    creates a temporary one (D-60).
     """
     if bpy.app.version < (5, 0, 0):
         return action.fcurves
 
     from bpy_extras import anim_utils
 
-    slot = None
     animation_data = armature.animation_data
-    if animation_data is not None:
-        slot = animation_data.action_slot
-    if slot is None and len(action.slots):
-        slot = action.slots[0]
+    slot = animation_data.action_slot if animation_data is not None else None
     if slot is None:
         return None
 
@@ -939,6 +939,10 @@ def _fcurve_container(action, armature):
 # channelbags: ActionFCurves.new(action_group=...) became
 # ActionChannelbagFCurves.new(group_name=...).
 _FCURVE_GROUP_KWARG = "action_group" if bpy.app.version < (5, 0, 0) else "group_name"
+
+# D-60: name prefix for the local, never-published temporary Action created
+# when the viewer's armature has no usable (governing) Action/slot.
+TEMP_ACTION_PREFIX = "TL_pose_overlay_"
 
 
 def _new_fcurve(fcurves, data_path: str, index: int, group: str):
@@ -956,7 +960,10 @@ class _BoneEdit:
         self.backups = {}
         # (data_path, array_index) for curves we had to add to the Action.
         self.created_curves = []
-        self.direct_matrix = None  # set when the bone has no Action to key
+        self.direct_matrix = None  # legacy (E-09); D-60 no longer drives bones
+        # D-60: armature uuid whose temporary Action this edit writes into,
+        # or None when the edit uses the armature's own governing Action.
+        self.temp_uuid = None
         # The rotation-mode diagnostic fires once per overlay. It cannot key
         # off `backups` being empty: a frame change clears backups, so while
         # the Host scrubs the timeline that would log on every single frame.
@@ -979,6 +986,9 @@ class ClientPoseApplier:
         self.state = IDLE
         self._edits = {}  # (armature_uuid, bone_name) -> _BoneEdit
         self._armature_cache = {}
+        # D-60: armature_uuid -> temporary-Action record. One shared temporary
+        # Action per armature, reference-counted by the bones writing into it.
+        self._temp_actions = {}
         # Keys whose stream this viewer saw end. An update for one of these is
         # a leftover in flight, not a late join, and must not resurrect the
         # overlay: nothing would ever clean it up again.
@@ -1020,6 +1030,93 @@ class ClientPoseApplier:
         if animation_data is None:
             return None
         return animation_data.action
+
+    # -- D-60 temporary Action ------------------------------------------ #
+
+    def _ensure_temp_action(self, edit, armature, armature_uuid):
+        """Return the F-Curve collection of a local temporary Action (D-60).
+
+        Created once per armature when there is no usable governing Action or
+        slot, shared by every bone of that armature, and reference-counted so
+        it survives until the last overlay ends. The viewer's previous
+        ``animation_data.action`` / ``action_slot`` are remembered so cleanup
+        restores them exactly. The temporary Action is local to the Client and
+        is never published.
+        """
+        record = self._temp_actions.get(armature_uuid)
+        if record is None:
+            animation_data = armature.animation_data
+            if animation_data is None:
+                animation_data = armature.animation_data_create()
+            original_action = animation_data.action
+            original_slot = getattr(animation_data, "action_slot", None)
+
+            temp = bpy.data.actions.new(TEMP_ACTION_PREFIX + armature.name)
+            slot = None
+            if bpy.app.version >= (5, 0, 0):
+                slot = temp.slots.new("OBJECT", armature.name)
+            animation_data.action = temp
+            if slot is not None:
+                animation_data.action_slot = slot
+
+            record = {
+                "armature": armature,
+                "action": temp,
+                "original_action": original_action,
+                "original_slot": original_slot,
+                "users": set(),
+            }
+            self._temp_actions[armature_uuid] = record
+            logging.info(
+                f"Live Sync: '{armature.name}' has no usable Action/slot; "
+                f"created temporary Action '{temp.name}' (D-60)"
+            )
+
+        record["users"].add(edit.bone_name)
+        edit.temp_uuid = armature_uuid
+        return _fcurve_container(record["action"], armature)
+
+    def _release_temp_action(self, edit):
+        """Drop one bone's claim on the shared temporary Action (D-60).
+
+        When the last user goes away the temporary Action is removed and the
+        armature's previous ``action`` / ``action_slot`` are restored.
+        """
+        armature_uuid = edit.temp_uuid
+        if armature_uuid is None:
+            return
+        edit.temp_uuid = None
+        record = self._temp_actions.get(armature_uuid)
+        if record is None:
+            return
+        record["users"].discard(edit.bone_name)
+        if record["users"]:
+            return
+        self._temp_actions.pop(armature_uuid, None)
+        self._discard_temp_record(record, restore=True)
+
+    @staticmethod
+    def _discard_temp_record(record, restore):
+        armature = record["armature"]
+        try:
+            _ = armature.name
+        except ReferenceError:
+            armature = None
+        if armature is not None:
+            animation_data = armature.animation_data
+            if animation_data is not None and restore:
+                animation_data.action = record["original_action"]
+                # Blender rejects assigning a slot when no Action is assigned
+                # ("Cannot set slot without an assigned Action"). Only restore
+                # the slot when there is an Action to govern it; clearing the
+                # Action already clears the slot.
+                if (bpy.app.version >= (5, 0, 0)
+                        and record["original_action"] is not None):
+                    animation_data.action_slot = record["original_slot"]
+        try:
+            bpy.data.actions.remove(record["action"])
+        except (ReferenceError, RuntimeError):
+            pass
 
     # -- inbound messages ------------------------------------------------- #
 
@@ -1148,7 +1245,10 @@ class ClientPoseApplier:
         # mantenerse hasta que el commit/push real llegue por porcelain
         is_cancelled = message.get("is_cancelled", True)
 
-        if is_cancelled:
+        # D-60: a temporary Action never survives the end of the overlay. It
+        # is cleaned on deselect/cancel regardless of is_cancelled; only a
+        # real Host keyframe arriving by porcelain makes the pose permanent.
+        if is_cancelled or edit.temp_uuid is not None:
             # Transformación cancelada: restaurar valores originales
             self._restore(edit)
         else:
@@ -1226,24 +1326,31 @@ class ClientPoseApplier:
     def _write_pose(self, edit: _BoneEdit, bone, message: dict):
         self._suppress_depsgraph(edit.armature)
 
+        armature_uuid = message.get("armature_uuid")
         action = self._get_action(edit.armature)
-        fcurves = None
-        if action is not None:
-            fcurves = _fcurve_container(action, edit.armature)
+        record = self._temp_actions.get(armature_uuid)
 
+        if record is not None and action is record["action"]:
+            # The shared temporary Action is already governing this armature
+            # (a previous bone created it). Register THIS bone as a user too,
+            # otherwise the reference count would drop to zero when the first
+            # bone ends and delete the Action out from under the others
+            # (AC-F1D-07).
+            record["users"].add(edit.bone_name)
+            edit.temp_uuid = armature_uuid
+            fcurves = _fcurve_container(record["action"], edit.armature)
+        else:
+            fcurves = None
+            if action is not None:
+                fcurves = _fcurve_container(action, edit.armature)
+            if fcurves is None:
+                # D-60: no usable governing Action/slot. Create (or reuse) the
+                # local temporary Action for this armature and key into it, so
+                # the overlay behaves exactly like the with-Action case instead
+                # of driving the bone directly (E-09 reverted).
+                fcurves = self._ensure_temp_action(
+                    edit, edit.armature, armature_uuid)
         if fcurves is None:
-            # No Action, or no slot to key into: drive the bone directly,
-            # reversibly. This is visible but leaves no temporary keyframe,
-            # so say which path was taken - it is the first thing to check
-            # when a viewer reports "the pose never appears".
-            if edit.direct_matrix is None:
-                edit.direct_matrix = bone.matrix_basis.copy()
-                logging.info(
-                    f"Live Sync: '{edit.armature.name}' has no keyable Action "
-                    f"(action={action is not None}); driving "
-                    f"'{edit.bone_name}' directly"
-                )
-            self._set_bone_transform(bone, message)
             return
 
         prefix = edit.data_path_prefix
@@ -1277,7 +1384,9 @@ class ClientPoseApplier:
                 self._backup(edit, fcurve, data_path, index)
                 self._set_keyframe(fcurve, edit.frame, float(value))
 
-        action.update_tag()
+        current = self._get_action(edit.armature)
+        if current is not None:
+            current.update_tag()
 
     @staticmethod
     def _set_keyframe(fcurve, frame: int, value: float):
@@ -1383,6 +1492,7 @@ class ClientPoseApplier:
 
         edit.created_curves.clear()
         edit.backups.clear()
+        self._release_temp_action(edit)
 
     # -- teardown --------------------------------------------------------- #
 
@@ -1390,6 +1500,11 @@ class ClientPoseApplier:
         for edit in list(self._edits.values()):
             self._restore(edit)
         self._edits.clear()
+        # D-60: any temporary Action left without a live overlay is removed
+        # and the armature's previous Action/slot restored.
+        for record in list(self._temp_actions.values()):
+            self._discard_temp_record(record, restore=True)
+        self._temp_actions.clear()
         self._armature_cache.clear()
         self.state = IDLE
 
@@ -1407,6 +1522,13 @@ class ClientPoseApplier:
         heartbeat, so the overlay is rebuilt from live data in a fraction of a
         second.
         """
+        # D-60: temporary Actions are dropped without restoring the previous
+        # Action/slot: the durable apply has already replaced the animation,
+        # so restoring stale values over it would undo the Host's keyframe.
+        for record in list(self._temp_actions.values()):
+            self._discard_temp_record(record, restore=False)
+        self._temp_actions.clear()
+
         if not self._edits:
             return
         logging.info(
