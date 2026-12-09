@@ -229,6 +229,26 @@ def test_confirm_without_key_cleans_temp(bpy, live_sync):
     ap.cleanup()
 
 
+def test_confirm_no_orphan_on_switch(bpy, live_sync):
+    section("VP-23 C / A-02: confirmar sin keyframe no deja huérfano al cambiar hueso")
+    arm = build_armature(bpy, "uuid-switch", with_action=True, bones=("Bone", "Bone2"))
+    ap = live_sync.ClientPoseApplier()
+    ap.apply(msg("start", "uuid-switch", "Bone"))
+    ap.apply(msg("update", "uuid-switch", "Bone"))
+    ap.apply(msg("end", "uuid-switch", "Bone", is_cancelled=False))
+    fc = action_fcurves(bpy, arm.animation_data.action, arm).find(
+        'pose.bones["Bone"].location', index=0)
+    check(fc is None or not len(fc.keyframe_points),
+          "confirm without keyframe cleans the overlay (no retained keyframe)")
+    ap.apply(msg("start", "uuid-switch", "Bone2"))
+    ap.apply(msg("update", "uuid-switch", "Bone2"))
+    fc1 = action_fcurves(bpy, arm.animation_data.action, arm).find(
+        'pose.bones["Bone"].location', index=0)
+    check(fc1 is None or not len(fc1.keyframe_points),
+          "switching bone leaves no orphan keyframe of the previous bone")
+    ap.cleanup()
+
+
 def test_disconnect_and_invalidate(bpy, live_sync):
     section("AC-F1D-06: cleanup / invalidate_overlays descartan el temporal")
     arm = build_armature(bpy, "uuid-disc", with_action=False)
@@ -280,6 +300,7 @@ def main():
         test_with_action_unchanged(bpy, live_sync)
         test_multi_bone_shared_temp(bpy, live_sync)
         test_confirm_without_key_cleans_temp(bpy, live_sync)
+        test_confirm_no_orphan_on_switch(bpy, live_sync)
         test_disconnect_and_invalidate(bpy, live_sync)
         test_no_publication(bpy, live_sync, multi_user)
     except Exception:

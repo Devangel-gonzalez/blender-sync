@@ -1240,27 +1240,13 @@ class ClientPoseApplier:
 
         self.state = RESOLVING
 
-        # NUEVO: Solo restaurar si la transformación fue cancelada
-        # Si fue confirmada (is_cancelled=False), el keyframe temporal debe
-        # mantenerse hasta que el commit/push real llegue por porcelain
-        is_cancelled = message.get("is_cancelled", True)
-
-        # D-60: a temporary Action never survives the end of the overlay. It
-        # is cleaned on deselect/cancel regardless of is_cancelled; only a
-        # real Host keyframe arriving by porcelain makes the pose permanent.
-        if is_cancelled or edit.temp_uuid is not None:
-            # Transformación cancelada: restaurar valores originales
-            self._restore(edit)
-        else:
-            # Transformación confirmada: NO restaurar
-            # El commit/push por porcelain reemplazará el keyframe temporal
-            # Limpiamos los backups para liberar memoria
-            edit.created_curves.clear()
-            edit.backups.clear()
-            logging.debug(
-                f"Live Sync: keeping keyframe for '{edit.bone_name}' "
-                f"(transform confirmed, waiting for porcelain push)"
-            )
+        # D-60 / A-02 revisado: el overlay NUNCA sobrevive al fin de la
+        # transformación, sea cancelada o confirmada. La permanencia solo la
+        # da un keyframe real del Host que llegue por porcelain (apply durable
+        # + invalidate_overlays). Retener el keyframe temporal en confirmación
+        # dejaba huérfanos al cambiar de hueso (VP-23 C) y contradecía los
+        # checks de regresión "removed on confirm" / "no orphan keyframe".
+        self._restore(edit)
 
         if not self._edits:
             self.state = IDLE
