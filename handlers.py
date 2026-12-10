@@ -30,6 +30,13 @@ from . import live_sync, shared_data, utils
 # Throttles the depsgraph-batch diagnostic in on_scene_update to one line per
 # second; the handler itself fires on every evaluated change.
 _last_batch_log_ms = 0
+# D-60 / OBS-F1D-01: while a bone is merely selected (streaming, not dragging)
+# object/armature commits are suppressed for performance. But the FIRST real
+# keyframe assigns a brand-new Action to the object; if we never commit the
+# object, that Action reference (and its node) never reaches viewers until the
+# Host leaves pose mode. Remember the last published Action per object so we
+# can commit exactly once when the reference changes, without per-frame cost.
+_stream_action_cache = {}
 
 
 def sanitize_deps_graph(remove_nodes: bool = False):
@@ -275,12 +282,37 @@ def on_scene_update(scene):
                         is_object = isinstance(original_obj, bpy.types.Object)
 
                         if is_armature or is_object:
-                            # No commitear armaduras ni objetos durante streaming
-                            logging.debug(
-                                f"Live Sync: skipping commit for "
-                                f"{'armature' if is_armature else 'object'} "
-                                f"'{getattr(original_obj, 'name', '?')}' "
-                                f"while streaming")
+                            # Suppress per-frame object commits while streaming
+                            # (performance), BUT publish exactly once when the
+                            # object's Action reference changes (first real
+                            # keyframe creates a new Action). Otherwise the new
+                            # Action never reaches viewers until pose mode ends
+                            # (OBS-F1D-01 / VP-23 B).
+                            ad = getattr(original_obj, 'animation_data', None)
+                            cur = getattr(ad, 'action', None) if ad is not None else None
+                            cur_uuid = getattr(cur, 'uuid', None) if cur is not None else None
+                            if _stream_action_cache.get(update_uuid) == cur_uuid:
+                                logging.debug(
+                                    f"Live Sync: skipping commit for "
+                                    f"{'armature' if is_armature else 'object'} "
+                                    f"'{getattr(original_obj, 'name', '?')}' "
+                                    f"while streaming (Action unchanged)")
+                                continue
+                            _stream_action_cache[update_uuid] = cur_uuid
+                            logging.info(
+                                f"Live Sync: Action reference changed on "
+                                f"'{getattr(original_obj, 'name', '?')}' while "
+                                f"streaming; publishing object + Action deps")
+                            try:
+                                porcelain.commit(session.repository, node.uuid)
+                                porcelain.push(session.repository, 'origin', node.uuid)
+                                push_animation_dependencies(node)
+                            except ReferenceError:
+                                logging.debug(f"Reference error {node.uuid}")
+                            except ContextError as e:
+                                logging.debug(e)
+                            except Exception as e:
+                                logging.error(e)
                             continue
 
                         if not is_action:
