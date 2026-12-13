@@ -982,6 +982,10 @@ class ClientPoseApplier:
     loop keeps playing and the edit shows up in context as the playhead passes.
     """
 
+    # Name prefix for the local temporary Action (D-60). The object applier
+    # (D-57) overrides it so object overlays are distinguishable in a session.
+    TEMP_PREFIX = TEMP_ACTION_PREFIX
+
     def __init__(self):
         self.state = IDLE
         self._edits = {}  # (armature_uuid, bone_name) -> _BoneEdit
@@ -1051,7 +1055,7 @@ class ClientPoseApplier:
             original_action = animation_data.action
             original_slot = getattr(animation_data, "action_slot", None)
 
-            temp = bpy.data.actions.new(TEMP_ACTION_PREFIX + armature.name)
+            temp = bpy.data.actions.new(self.TEMP_PREFIX + armature.name)
             slot = None
             if bpy.app.version >= (5, 0, 0):
                 slot = temp.slots.new("OBJECT", armature.name)
@@ -1543,6 +1547,438 @@ class ClientPoseApplier:
 
 
 # --------------------------------------------------------------------------- #
+# D-57 (fase 1c): live object_transform — Host streamer                     #
+# --------------------------------------------------------------------------- #
+
+def _object_rotation_values(obj):
+    """The object's raw rotation channels, in its own rotation_mode.
+
+    Mirror of _bone_rotation_values for objects: read straight off the object
+    rather than derived from a matrix, so a multi-turn euler keeps its value.
+    """
+    mode = obj.rotation_mode
+    if mode == "QUATERNION":
+        return tuple(obj.rotation_quaternion)
+    if mode == "AXIS_ANGLE":
+        return tuple(obj.rotation_axis_angle)
+    return tuple(obj.rotation_euler)
+
+
+class HostObjectStreamer:
+    """D-57: detects in-progress Object Mode G/R/S and streams the transform.
+
+    Mirror of HostPoseStreamer for objects. Blender does not write an
+    interactive transform into bpy.data until it is confirmed, so the visual
+    transform is read from the evaluated depsgraph and pushed over the direct
+    channel (kind="object_transform") instead of through porcelain. One entity
+    per selected, tracked object (entity_key = object_uuid), so a multi-object
+    selection streams each object independently (VP-20).
+    """
+
+    def __init__(self):
+        self.state = IDLE
+        self.frame = None
+        self.transform_active = False
+        self._objects = {}  # object_uuid -> {"name", "original", "sent"}
+        self._last_send = 0.0
+        self._last_motion = 0.0
+        self._last_broadcast = 0.0
+        self._last_client_count = 0
+        self._last_skip_log = 0.0
+
+    def reset(self):
+        self.state = IDLE
+        self.frame = None
+        self.transform_active = False
+        self._objects.clear()
+        self._last_send = 0.0
+        self._last_motion = 0.0
+        self._last_broadcast = 0.0
+        self._last_client_count = 0
+
+    def _log_skip(self, reason: str):
+        now = time.monotonic()
+        if now - self._last_skip_log < 1.0:
+            return
+        self._last_skip_log = now
+        logging.info(f"Live Sync: object transform not streamed ({reason})")
+
+    @staticmethod
+    def _active_transform():
+        return interactive_transform_active()
+
+    @staticmethod
+    def _active_objects():
+        """Tracked objects selected while the active object is in Object Mode."""
+        obj = bpy.context.active_object
+        if obj is None or obj.mode != "OBJECT":
+            return []
+        return [o for o in bpy.context.selected_objects if getattr(o, "uuid", "")]
+
+    def tick(self, broadcaster: LiveSyncBroadcaster):
+        transform = self._active_transform()
+        if self._stream_wanted():
+            if self.state == IDLE:
+                self._begin(broadcaster)
+            else:
+                self._update_selection(broadcaster)
+                clients = broadcaster.client_count
+                joined = clients != self._last_client_count
+                self._last_client_count = clients
+                idle = (time.monotonic() - self._last_broadcast) >= HEARTBEAT_INTERVAL
+                self._update(broadcaster, force=joined, heartbeat=joined or idle)
+        elif self.state == INTERACTING:
+            self._finish(broadcaster)
+
+        self.transform_active = (
+            self.state == INTERACTING
+            and transform is not None
+            and not self._motion_stalled()
+        )
+
+    def _stream_wanted(self):
+        return bool(self._active_objects())
+
+    def _motion_stalled(self):
+        if (time.monotonic() - self._last_motion) <= TRANSFORM_IDLE_TIMEOUT:
+            return False
+        return not self._transform_differs_from_snapshot()
+
+    def _transform_differs_from_snapshot(self):
+        try:
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+        except (ReferenceError, RuntimeError):
+            return False
+        for record in self._objects.values():
+            obj = bpy.data.objects.get(record["name"])
+            if obj is None:
+                continue
+            try:
+                evaluated = obj.evaluated_get(depsgraph)
+            except (ReferenceError, RuntimeError):
+                continue
+            if not matrices_equal(evaluated.matrix_basis, record["original"]):
+                return True
+        return False
+
+    def _begin(self, broadcaster):
+        objects = self._active_objects()
+        if not objects:
+            self._log_skip("no tracked object selected in Object Mode")
+            return
+        self.frame = bpy.context.scene.frame_current
+        self._objects = {
+            obj.uuid: {
+                "name": obj.name,
+                "original": obj.matrix_basis.copy(),
+                "sent": None,
+            }
+            for obj in objects
+        }
+        self.state = INTERACTING
+        self._last_send = 0.0
+        self._last_motion = time.monotonic()
+        for object_uuid in self._objects:
+            broadcaster.broadcast({
+                "channel": CHANNEL,
+                "kind": "object_transform",
+                "action": "start",
+                "object_uuid": object_uuid,
+                "frame": self.frame,
+            })
+        logging.info(
+            f"Live Sync: object_transform start on {len(self._objects)} object(s) "
+            f"at frame {self.frame} ({broadcaster.client_count} viewer(s) connected)"
+        )
+        self._update(broadcaster, force=True)
+
+    def _update_selection(self, broadcaster):
+        current = {obj.uuid: obj for obj in self._active_objects()}
+        current_uuids = set(current)
+        tracked_uuids = set(self._objects)
+        if current_uuids == tracked_uuids:
+            return
+
+        for object_uuid in tracked_uuids - current_uuids:
+            record = self._objects[object_uuid]
+            obj = bpy.data.objects.get(record["name"])
+            is_cancelled = True
+            if obj is not None:
+                is_cancelled = matrices_equal(obj.matrix_basis, record["original"])
+            broadcaster.broadcast({
+                "channel": CHANNEL,
+                "kind": "object_transform",
+                "action": "end",
+                "object_uuid": object_uuid,
+                "frame": self.frame,
+                "is_cancelled": is_cancelled,
+            })
+            del self._objects[object_uuid]
+
+        for object_uuid in current_uuids - tracked_uuids:
+            obj = current[object_uuid]
+            self._objects[object_uuid] = {
+                "name": obj.name,
+                "original": obj.matrix_basis.copy(),
+                "sent": None,
+            }
+            broadcaster.broadcast({
+                "channel": CHANNEL,
+                "kind": "object_transform",
+                "action": "start",
+                "object_uuid": object_uuid,
+                "frame": self.frame,
+            })
+
+    def _update(self, broadcaster, force=False, heartbeat=False):
+        now = time.monotonic()
+        if not force and (now - self._last_send) < UPDATE_INTERVAL:
+            return
+        try:
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+        except (ReferenceError, RuntimeError) as e:
+            logging.debug(f"Live Sync: depsgraph read failed ({e})")
+            return
+
+        current_frame = bpy.context.scene.frame_current
+        frame_changed = current_frame != self.frame
+        if frame_changed:
+            self.frame = current_frame
+        self._last_send = now
+
+        for object_uuid, record in self._objects.items():
+            obj = bpy.data.objects.get(record["name"])
+            if obj is None:
+                continue
+            try:
+                evaluated = obj.evaluated_get(depsgraph)
+            except (ReferenceError, RuntimeError):
+                continue
+            location = tuple(evaluated.location)
+            rotation_mode = evaluated.rotation_mode
+            rotation = _object_rotation_values(evaluated)
+            scale = tuple(evaluated.scale)
+            payload = (location, rotation_mode, rotation, scale)
+            changed = (frame_changed or record["sent"] is None
+                       or payload != record["sent"])
+            if not changed and not heartbeat:
+                continue
+            if changed:
+                self._last_motion = now
+            record["sent"] = payload
+            self._last_broadcast = now
+            broadcaster.broadcast({
+                "channel": CHANNEL,
+                "kind": "object_transform",
+                "action": "update",
+                "object_uuid": object_uuid,
+                "frame": self.frame,
+                "matrix_basis": matrix_to_lists(evaluated.matrix_basis),
+                "location": location,
+                "rotation_mode": rotation_mode,
+                "rotation": rotation,
+                "scale": scale,
+            })
+
+    def _finish(self, broadcaster):
+        all_cancelled = True
+        for object_uuid, record in self._objects.items():
+            obj = bpy.data.objects.get(record["name"])
+            is_cancelled = True
+            if obj is not None:
+                is_cancelled = matrices_equal(obj.matrix_basis, record["original"])
+            all_cancelled = all_cancelled and is_cancelled
+            broadcaster.broadcast({
+                "channel": CHANNEL,
+                "kind": "object_transform",
+                "action": "end",
+                "object_uuid": object_uuid,
+                "frame": self.frame,
+                "is_cancelled": is_cancelled,
+            })
+        logging.info(
+            f"Live Sync: object_transform end ({len(self._objects)} object(s) "
+            f"at frame {self.frame}, cancelled={all_cancelled})"
+        )
+        self.reset()
+
+
+# --------------------------------------------------------------------------- #
+# D-57 (fase 1c): live object_transform — Client applier                    #
+# --------------------------------------------------------------------------- #
+
+class _ObjectEdit(_BoneEdit):
+    """One object's temporary keyframe overlay. Object channels have no prefix
+    (``location`` / ``rotation_*`` / ``scale``), unlike pose bone channels."""
+
+    @property
+    def data_path_prefix(self) -> str:
+        return ""
+
+
+class ClientObjectApplier(ClientPoseApplier):
+    """D-57: applies streamed object transforms as a reversible overlay.
+
+    Subclasses ClientPoseApplier to reuse the temporary-Action machinery
+    (D-60 analog for objects), the keyframe backup/restore and the teardown /
+    invalidate paths, which are generic over any ID with animation_data. Only
+    the resolution, entity key and channel writing are object-specific. The
+    viewer's timeline is never driven; only F-Curve data at the Host's frame is
+    touched. Channels in scope: location / rotation / scale (G/R/S). Delta
+    transforms, constraints and drivers are out of scope (R2+, HI-07).
+    """
+
+    TEMP_PREFIX = "TL_obj_overlay_"
+
+    def _resolve_armature(self, object_uuid: str):
+        if object_uuid in self._armature_cache:
+            try:
+                cached = self._armature_cache[object_uuid]
+                _ = cached.name
+                return cached
+            except ReferenceError:
+                self._armature_cache.pop(object_uuid, None)
+        obj = None
+        node = session.repository.graph.get(object_uuid) if session.repository else None
+        if node is not None and node.instance is not None:
+            try:
+                _ = node.instance.name
+                obj = node.instance
+            except ReferenceError:
+                obj = None
+        if obj is None:
+            from .bl_types.bl_datablock import get_datablock_from_uuid
+            obj = get_datablock_from_uuid(object_uuid, None)
+        if obj is None or not isinstance(obj, bpy.types.Object):
+            return None
+        self._armature_cache[object_uuid] = obj
+        return obj
+
+    def apply(self, message: dict):
+        action = message.get("action")
+        object_uuid = message.get("object_uuid")
+        if not object_uuid:
+            return
+        key = (object_uuid,)
+        if action == "start":
+            self._on_start(key, message)
+        elif action == "update":
+            self._on_update(key, message)
+        elif action == "end":
+            self._on_end(key, message)
+
+    def _on_start(self, key, message):
+        obj = self._resolve_armature(key[0])
+        if obj is None:
+            logging.info(
+                f"Live Sync: ignoring object start, {key[0]} not found locally")
+            return
+        stale = self._edits.pop(key, None)
+        if stale is not None:
+            self._restore(stale)
+        self._ended.discard(key)
+        self._edits[key] = _ObjectEdit(obj, obj.name, int(message.get("frame", 0)))
+        self.state = INTERACTING
+
+    def _revive_overlay(self, key, message):
+        if key in self._ended:
+            return None
+        obj = self._resolve_armature(key[0])
+        if obj is None:
+            return None
+        edit = _ObjectEdit(obj, obj.name, int(message.get("frame", 0)))
+        self._edits[key] = edit
+        self.state = INTERACTING
+        logging.info(
+            f"Live Sync: object update with no start for '{obj.name}'; "
+            f"rebuilt the overlay at frame {edit.frame}")
+        return edit
+
+    def _on_update(self, key, message):
+        edit = self._edits.get(key)
+        if edit is None:
+            edit = self._revive_overlay(key, message)
+            if edit is None:
+                return
+        obj = edit.armature
+        try:
+            _ = obj.name
+        except ReferenceError:
+            self._edits.pop(key, None)
+            return
+        frame = int(message.get("frame", edit.frame))
+        if not message.get("matrix_basis") and message.get("rotation") is None:
+            return
+        if frame != edit.frame:
+            self._restore(edit)
+            edit.frame = frame
+            edit.backups.clear()
+            edit.created_curves.clear()
+            edit.direct_matrix = None
+        self._write_object(edit, obj, message)
+
+    @staticmethod
+    def _channel_values(obj, message: dict):
+        rotation = message.get("rotation")
+        rotation_mode = message.get("rotation_mode")
+        location = message.get("location")
+        scale = message.get("scale")
+        if (rotation is not None and rotation_mode
+                and location is not None and scale is not None):
+            return (
+                tuple(location),
+                _rotation_values_for_mode(obj.rotation_mode, rotation_mode, rotation),
+                tuple(scale),
+            )
+        matrix = matrix_from_lists(message.get("matrix_basis"))
+        fl, fr, fs = matrix.decompose()
+        return (tuple(fl), _rotation_values(obj.rotation_mode, fr), tuple(fs))
+
+    def _write_object(self, edit: _ObjectEdit, obj, message: dict):
+        self._suppress_depsgraph(edit.armature)
+        object_uuid = message.get("object_uuid")
+        action = self._get_action(edit.armature)
+        record = self._temp_actions.get(object_uuid)
+        if record is not None and action is record["action"]:
+            record["users"].add(edit.bone_name)
+            edit.temp_uuid = object_uuid
+            fcurves = _fcurve_container(record["action"], edit.armature)
+        else:
+            fcurves = None
+            if action is not None:
+                fcurves = _fcurve_container(action, edit.armature)
+            if fcurves is None:
+                fcurves = self._ensure_temp_action(edit, edit.armature, object_uuid)
+        if fcurves is None:
+            return
+
+        rot_path = _rotation_data_path(obj.rotation_mode)
+        location, rot_values, scale = self._channel_values(obj, message)
+        channels = [
+            ("location", location),
+            (rot_path, rot_values),
+            ("scale", scale),
+        ]
+        if not edit.mode_logged:
+            edit.mode_logged = True
+            logging.info(
+                f"Live Sync: keying object '{edit.bone_name}' in "
+                f"{obj.rotation_mode} mode -> {rot_path} "
+                f"({len(channels)} channel group(s) at frame {edit.frame})")
+        for data_path, values in channels:
+            for index, value in enumerate(values):
+                fcurve = fcurves.find(data_path, index=index)
+                if fcurve is None:
+                    fcurve = _new_fcurve(fcurves, data_path, index, edit.bone_name)
+                    edit.created_curves.append((data_path, index))
+                self._backup(edit, fcurve, data_path, index)
+                self._set_keyframe(fcurve, edit.frame, float(value))
+        current = self._get_action(edit.armature)
+        if current is not None:
+            current.update_tag()
+
+
+# --------------------------------------------------------------------------- #
 # Engine wiring
 # --------------------------------------------------------------------------- #
 
@@ -1554,6 +1990,9 @@ class LiveSyncEngine:
         self.receiver = None
         self.streamer = HostPoseStreamer()
         self.applier = ClientPoseApplier()
+        # D-57 (fase 1c): object_transform end, parallel to the pose end.
+        self.object_streamer = HostObjectStreamer()
+        self.object_applier = ClientObjectApplier()
         self._is_host = False
         self._endpoint = None
         self._last_tick_error_log = 0.0
@@ -1645,12 +2084,20 @@ class LiveSyncEngine:
             if not pose_sync_enabled:
                 if self.streamer.state != IDLE:
                     self.streamer.reset()
+                if self.object_streamer.state != IDLE:
+                    self.object_streamer.reset()
                 return
             self.streamer.tick(self.broadcaster)
+            # D-57: object mode and pose mode are mutually exclusive, so only
+            # one of the two streamers is ever INTERACTING at a time.
+            self.object_streamer.tick(self.broadcaster)
         else:
             self._drain_inbox()
-            if not pose_sync_enabled and self.applier.state != IDLE:
-                self.applier.cleanup()
+            if not pose_sync_enabled:
+                if self.applier.state != IDLE:
+                    self.applier.cleanup()
+                if self.object_applier.state != IDLE:
+                    self.object_applier.cleanup()
 
     def _drain_inbox(self):
         inbox = self.receiver.inbox
@@ -1666,24 +2113,31 @@ class LiveSyncEngine:
 
         # D-55: the InteractionRegistry is the allow-list for live kinds.
         # Legacy pose messages (no "kind") are accepted as pose; unknown or
-        # inactive kinds (object_transform in 1b) are dropped here, before
-        # coalescing and before the applier, so they can never create an
-        # overlay or touch the graph. Pose coalescing is unchanged.
+        # inactive kinds are dropped here, before coalescing and before
+        # the applier, so they can never create an overlay or touch the graph.
+        # object_transform is active from fase 1c (D-57). Pose coalescing is
+        # unchanged.
         batch = [m for m in batch if interaction_registry.accepts(m)]
         if not batch:
             return
 
-        # Coalesce: only the newest update per bone matters, but start/end
-        # signals must keep their relative order.
+        # Coalesce: only the newest update per entity matters, but start/end
+        # signals must keep their relative order. The entity key depends on the
+        # kind: pose = (armature_uuid, bone_name); object_transform (D-57) =
+        # (object_uuid,). Pose coalescing is unchanged (VP-17).
+        def _entity_key(message):
+            if interaction_registry.message_kind(message) == "object_transform":
+                return ("object_transform", message.get("object_uuid"))
+            return ("pose", message.get("armature_uuid"), message.get("bone_name"))
+
         superseded = set()
         for i, message in enumerate(batch):
             if message.get("action") != "update":
                 continue
-            key = (message.get("armature_uuid"), message.get("bone_name"))
+            key = _entity_key(message)
             for later in range(len(batch) - 1, i, -1):
                 other = batch[later]
-                if other.get("action") == "update" \
-                        and (other.get("armature_uuid"), other.get("bone_name")) == key:
+                if other.get("action") == "update" and _entity_key(other) == key:
                     superseded.add(i)
                     break
 
@@ -1693,7 +2147,12 @@ class LiveSyncEngine:
             if message.get("channel") != CHANNEL:
                 continue
             try:
-                self.applier.apply(message)
+                # D-57: route by kind so object messages never reach the pose
+                # applier (and vice versa). Legacy pose (no kind) -> applier.
+                if interaction_registry.message_kind(message) == "object_transform":
+                    self.object_applier.apply(message)
+                else:
+                    self.applier.apply(message)
             except Exception as e:
                 logging.info(f"Live Sync: bad message ignored ({e!r})")
 
@@ -1721,6 +2180,8 @@ class LiveSyncEngine:
     def shutdown(self):
         self.streamer.reset()
         self.applier.cleanup()
+        self.object_streamer.reset()
+        self.object_applier.cleanup()
 
         if self.broadcaster is not None:
             self.broadcaster.stop()
@@ -1736,12 +2197,16 @@ class LiveSyncEngine:
 engine = LiveSyncEngine()
 
 def is_streaming() -> bool:
-        """True while the streamer is actively streaming bones (state == INTERACTING).
+        """True while a live stream is actively sending (state == INTERACTING).
 
-        This is more reliable than pose_stream_active() because it doesn't depend
-        on detecting the modal operator in wm.operators, which is unreliable.
+        Covers BOTH pose bones and object transforms (D-57): handlers consults
+        this to suppress porcelain commits during an interactive G/R/S, so an
+        object drag must report streaming too (VP-19: zero commits per frame).
+        More reliable than pose_stream_active() because it does not depend on
+        detecting the modal operator in wm.operators, which is unreliable.
         """
-        return engine.streamer.state == INTERACTING
+        return (engine.streamer.state == INTERACTING
+                or engine.object_streamer.state == INTERACTING)
 
 
 def tick():
@@ -1766,6 +2231,7 @@ def pose_stream_active():
     return engine.streamer.transform_active
 
 
+
 def invalidate_overlays(reason: str):
     """Drop the viewer's temporary keyframes without restoring them.
 
@@ -1774,6 +2240,8 @@ def invalidate_overlays(reason: str):
     and restoring them would overwrite the data that was just applied.
     """
     engine.applier.invalidate_overlays(reason)
+    # D-57: object overlays die on a durable apply too (object Action reload).
+    engine.object_applier.invalidate_overlays(reason)
 
 
 def shutdown():

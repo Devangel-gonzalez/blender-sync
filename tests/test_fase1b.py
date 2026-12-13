@@ -136,8 +136,8 @@ def test_schema():
     check(set(live) == {"pose", "object_transform"}, "AC-F1B-17: kinds R1 declarados")
     check(live["pose"]["status"] == "active", "pose declarado active")
     check(
-        live["object_transform"]["status"] == "planned_1c",
-        "AC-F1B-17: object_transform planned_1c, no activo",
+        live["object_transform"]["status"] == "active",
+        "AC-F1B-17: object_transform active (fase 1c, D-57)",
     )
     check(
         live["object_transform"]["entity_key"] == ("object_uuid",),
@@ -776,16 +776,16 @@ def test_interaction_registry_static():
     from multi_user import interaction_registry as reg
 
     check(reg.r1_live_kinds() == {"pose", "object_transform"}, "AC-F1B-19: R1 declara solo pose y object_transform")
-    check(reg.active_kinds() == {"pose"}, "AC-F1B-21: en 1b solo pose está activo")
+    check(reg.active_kinds() == {"pose", "object_transform"}, "AC-F1B-21: en 1c pose y object_transform activos (re-gating autorizado)")
     ot = reg.get("object_transform")
-    check(ot["status"] == "planned_1c" and ot["host_adapter"] is None and ot["client_adapter"] is None, "AC-F1B-21: object_transform declarado sin adapter activo")
+    check(ot["status"] == "active" and ot["host_adapter"] == "HostObjectStreamer" and ot["client_adapter"] == "ClientObjectApplier", "AC-F1B-21: object_transform activo con adapters HostObjectStreamer/ClientObjectApplier (D-57)")
     pose = reg.get("pose")
     check(pose["host_adapter"] == "HostPoseStreamer" and pose["client_adapter"] == "ClientPoseApplier", "AC-F1B-20: descriptor pose apunta a las clases existentes")
 
     legacy = {"channel": "live_sync", "action": "update", "armature_uuid": "a", "bone_name": "b"}
     check(reg.accepts(legacy) is True, "AC-F1B-22: mensaje legacy de pose sin kind se acepta como pose")
     check(reg.accepts(dict(legacy, kind="pose")) is True, "kind=pose explícito se acepta")
-    check(reg.accepts(dict(legacy, kind="object_transform")) is False, "AC-F1B-21/23: object_transform se ignora en 1b")
+    check(reg.accepts(dict(legacy, kind="object_transform")) is True, "AC-F1B-21/23: object_transform se acepta en 1c (re-gating autorizado)")
     check(reg.accepts(dict(legacy, kind="shader_slider")) is False, "AC-F1B-23: kind desconocido se ignora")
     check(reg.accepts(dict(legacy, channel="otro")) is False, "canal incorrecto se ignora")
     check(reg.accepts(dict(legacy, action="explode")) is False, "acción no declarada se ignora")
@@ -820,6 +820,13 @@ def test_interaction_registry_blender():
             applied.append(message)
 
     engine.applier = _RecordingApplier()
+    applied_obj = []
+
+    class _RecordingObjectApplier:
+        def apply(self, message):
+            applied_obj.append(message)
+
+    engine.object_applier = _RecordingObjectApplier()
     inbox = queue.Queue()
     engine.receiver = types.SimpleNamespace(inbox=inbox)
 
@@ -828,11 +835,12 @@ def test_interaction_registry_blender():
     # Use a different bone for the explicit-kind message: two updates for the
     # same bone would (correctly) coalesce into one, which is tested below.
     inbox.put(dict(base, kind="pose", bone_name="c"))  # explicit pose
-    inbox.put(dict(base, kind="object_transform", object_uuid="o"))  # inactive
+    inbox.put(dict(base, kind="object_transform", object_uuid="o"))  # active (1c)
     inbox.put(dict(base, kind="unknown_kind"))  # unknown
     inbox.put(dict(base, channel="other"))  # wrong channel
     engine._drain_inbox()
-    check(len(applied) == 2 and all(m.get("kind", "pose") == "pose" for m in applied), "AC-F1B-23: engine solo aplica pose (legacy + explícita); ignora object_transform/unknown/canal incorrecto")
+    check(len(applied) == 2 and all(m.get("kind", "pose") == "pose" for m in applied), "AC-F1B-23: engine aplica pose (legacy + explícita) a su applier; ignora unknown/canal incorrecto")
+    check(len(applied_obj) == 1 and applied_obj[0].get("kind") == "object_transform", "AC-F1B-23/D-57: object_transform se enruta a object_applier (re-gating autorizado), no al de pose")
     check(engine.applier is not None and inbox.empty(), "el drenado no rompe el receptor ni deja mensajes prohibidos pendientes")
 
     # Coalescing for pose is unchanged: newest update per bone wins.

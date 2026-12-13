@@ -26,7 +26,7 @@ Phase 1b scope (ORDEN-FASE-1B v1.2):
   - DD03_VISIBILITY_ENTRIES are traceable placeholders for phase 7; no
     dumps/loads are changed here.
   - LIVE_INTERACTION_ENTRIES declares pose (active) and object_transform
-    (planned_1c, inactive). The InteractionRegistry (D-55) is P1B-06.
+    (active from fase 1c, D-57). The InteractionRegistry (D-55) is P1B-06.
 """
 
 SCHEMA_VERSION = 1
@@ -80,8 +80,8 @@ DD03_VISIBILITY_ENTRIES = (
 
 # --- D-55: live interaction kinds declared for R1 -------------------------
 # pose is wrapped by the existing HostPoseStreamer/ClientPoseApplier in
-# P1B-06 without changing the wire format. object_transform is declared for
-# phase 1c only; it has no adapter and must not be applied in 1b.
+# P1B-06 without changing the wire format. object_transform is active from
+# fase 1c (D-57), wrapped by HostObjectStreamer/ClientObjectApplier.
 LIVE_INTERACTION_ENTRIES = (
     {
         "kind": "pose",
@@ -93,6 +93,6 @@ LIVE_INTERACTION_ENTRIES = (
         "kind": "object_transform",
         "channel": "live_sync",
         "entity_key": ("object_uuid",),
-        "status": "planned_1c",
+        "status": "active",
     },
 )

@@ -19,7 +19,8 @@
 
 Declarative registry of live interaction kinds. R1 declares exactly two
 kinds: ``pose`` (active, wrapping the existing HostPoseStreamer /
-ClientPoseApplier) and ``object_transform`` (planned for 1c, inactive).
+ClientPoseApplier) and ``object_transform`` (active from fase 1c, D-57,
+wrapping HostObjectStreamer / ClientObjectApplier).
 
 This module is intentionally bpy-free and does not import live_sync at
 module load (live_sync imports this module). Adapter classes are referenced
@@ -36,6 +37,8 @@ CHANNEL = "live_sync"
 # circular import and to keep this module importable without bpy.
 POSE_HOST_ADAPTER = "HostPoseStreamer"
 POSE_CLIENT_ADAPTER = "ClientPoseApplier"
+OBJECT_HOST_ADAPTER = "HostObjectStreamer"
+OBJECT_CLIENT_ADAPTER = "ClientObjectApplier"
 
 INTERACTIONS = {
     "pose": {
@@ -51,9 +54,9 @@ INTERACTIONS = {
         "kind": "object_transform",
         "channel": CHANNEL,
         "entity_key": ("object_uuid",),
-        "status": "planned_1c",
-        "host_adapter": None,
-        "client_adapter": None,
+        "status": "active",
+        "host_adapter": OBJECT_HOST_ADAPTER,
+        "client_adapter": OBJECT_CLIENT_ADAPTER,
         "actions": ("start", "update", "end"),
     },
 }
@@ -65,7 +68,7 @@ def r1_live_kinds():
 
 
 def active_kinds():
-    """Kinds whose adapter is active in this phase. 1b: only pose."""
+    """Kinds whose adapter is active in this phase. 1c: pose + object_transform."""
     return {k for k, v in INTERACTIONS.items() if v["status"] == "active"}
 
 
@@ -91,7 +94,7 @@ def accepts(message):
     Rules:
       - channel must be the live sync channel;
       - missing ``kind`` is legacy pose (wire format unchanged);
-      - declared but inactive kinds (object_transform in 1b) are rejected;
+      - declared but inactive kinds are rejected;
       - unknown kinds are rejected;
       - action must be one of the declared actions for the kind.
 
@@ -120,6 +123,18 @@ def resolve_adapters(live_sync_module):
     which would break the parity contract (AC-F1B-20).
     """
     entry = INTERACTIONS["pose"]
+    host = getattr(live_sync_module, entry["host_adapter"])
+    client = getattr(live_sync_module, entry["client_adapter"])
+    return host, client
+
+
+def resolve_adapters_for(kind, live_sync_module):
+    """Return (host_adapter_cls, client_adapter_cls) for any declared kind.
+
+    D-57: the object end resolves HostObjectStreamer / ClientObjectApplier the
+    same lazy way pose does. Raises AttributeError if a class was renamed.
+    """
+    entry = INTERACTIONS[kind]
     host = getattr(live_sync_module, entry["host_adapter"])
     client = getattr(live_sync_module, entry["client_adapter"])
     return host, client
