@@ -283,24 +283,34 @@ def on_scene_update(scene):
 
                         if is_armature or is_object:
                             # Suppress per-frame object commits while streaming
-                            # (performance), BUT publish exactly once when the
-                            # object's Action reference changes (first real
-                            # keyframe creates a new Action). Otherwise the new
-                            # Action never reaches viewers until pose mode ends
-                            # (OBS-F1D-01 / VP-23 B).
+                            # (performance), BUT publish when the object's Action
+                            # reference OR its governing slot changes, or when the
+                            # Action is not yet a node in the graph. Covers:
+                            #  - B: first real keyframe creates a new Action;
+                            #  - C: existing Action with action_slot=None gets its
+                            #    first slot / first keyframes (reference unchanged).
+                            # Without this the new/updated Action never reaches
+                            # viewers until pose mode ends (OBS-F1D-01 / VP-23 B,C).
                             ad = getattr(original_obj, 'animation_data', None)
                             cur = getattr(ad, 'action', None) if ad is not None else None
-                            cur_uuid = getattr(cur, 'uuid', None) if cur is not None else None
-                            if _stream_action_cache.get(update_uuid) == cur_uuid:
+                            if cur is None:
+                                # No Action: nothing to hand off (scenario A).
+                                continue
+                            cur_uuid = getattr(cur, 'uuid', None)
+                            slot_handle = getattr(ad, 'action_slot_handle', None)
+                            key = (cur_uuid, slot_handle)
+                            unregistered = bool(cur_uuid) and \
+                                session.repository.graph.get(cur_uuid) is None
+                            if _stream_action_cache.get(update_uuid) == key and not unregistered:
                                 logging.debug(
                                     f"Live Sync: skipping commit for "
                                     f"{'armature' if is_armature else 'object'} "
                                     f"'{getattr(original_obj, 'name', '?')}' "
-                                    f"while streaming (Action unchanged)")
+                                    f"while streaming (Action/slot unchanged)")
                                 continue
-                            _stream_action_cache[update_uuid] = cur_uuid
+                            _stream_action_cache[update_uuid] = key
                             logging.info(
-                                f"Live Sync: Action reference changed on "
+                                f"Live Sync: Action reference/slot changed on "
                                 f"'{getattr(original_obj, 'name', '?')}' while "
                                 f"streaming; publishing object + Action deps")
                             try:
