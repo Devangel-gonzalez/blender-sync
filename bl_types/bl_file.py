@@ -22,6 +22,7 @@ from pathlib import Path, WindowsPath, PosixPath
 
 import bpy
 from replication.protocol import ReplicatedDatablock
+from replication.adoption import file_content_hash
 
 from .. import utils
 from ..utils import get_preferences
@@ -90,6 +91,11 @@ class BlFile(ReplicatedDatablock):
             logging.warning(f"{datablock} doesn't exist, skipping")
         else:
             file.close()
+
+        # D-43/I-06: la dependencia de fichero se identifica por hash de
+        # contenido (WindowsPath no admite estampado de UUID).
+        if 'file' in data:
+            data['hash'] = file_content_hash(data['file'])
 
         return data
 

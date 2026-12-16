@@ -119,7 +119,12 @@ class BlCollection(ReplicatedDatablock):
         dumper.depth = 1
         dumper.include_filter = [
             "name",
-            "instance_offset"
+            "instance_offset",
+            # D-39c: preservar los flags de colección en la adopción/actualización
+            "hide_viewport",
+            "hide_render",
+            "hide_select",
+            "color_tag",
         ]
         data = dumper.dump(datablock)
 

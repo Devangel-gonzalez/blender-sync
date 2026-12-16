@@ -33,7 +33,7 @@ except ImportError:
 import bpy
 import mathutils
 from bpy_extras.io_utils import ExportHelper, ImportHelper
-from replication import porcelain
+from replication import adoption, porcelain
 from replication.constants import FETCHED, RP_COMMON, STATE_ACTIVE
 from replication.interface import session
 from replication.repository import Repository
@@ -169,22 +169,49 @@ def initialize_session():
 
     if not runtime_settings.is_host:
         logging.info("Intializing the scene")
-        # Step 1: Constrect nodes
+        # Phase 2 (D-39b): single adoption pass BEFORE any construct/resolve.
+        # Pairs unclaimed local datablocks with the Host snapshot by exact name
+        # (DD-36) + structural guard (D-39d) and stamps the Host UUID (D-43), so
+        # apply updates them in place instead of duplicating under bumped names
+        # (DEF-02). A non-adopted name collision makes the remote cede (D-42).
+        adoption_report = adoption.run_adoption(session.repository)
+        # Step 1: Construct nodes in DD-22 topological order (parents first).
         logging.info("Instantiating nodes")
-        for node in session.repository.index_sorted:
-            node_ref = session.repository.graph.get(node)
+        graph = session.repository.graph
+        order = adoption.topological_order(
+            session.repository.index_sorted,
+            lambda u: graph.get(u).dependencies if graph.get(u) else [])
+        created_instances = []
+        for node in order:
+            node_ref = graph.get(node)
             if node_ref is None:
                 logging.error(f"Can't construct node {node}")
             elif node_ref.state == FETCHED:
-                node_ref.instance = session.repository.rdp.resolve(node_ref.data)
+                if node_ref.instance is None:
+                    node_ref.instance = session.repository.rdp.resolve(node_ref.data)
                 if node_ref.instance is None:
                     node_ref.instance = session.repository.rdp.construct(node_ref.data)
                     node_ref.instance.uuid = node_ref.uuid
+                    created_instances.append(node_ref.instance)
+                    adoption_report["created"] += 1
+                    # D-42: the remote cedes the bumped name; local/Host intact.
+                    if getattr(node_ref.instance, "name", None) != node_ref.data.get("name"):
+                        adoption_report["renamed"] += 1
+                        adoption_report["renamed_names"].append(
+                            f"{node_ref.data.get('name')} -> {node_ref.instance.name}")
 
         # Step 2: Load nodes
         logging.info("Applying nodes")
         for node in session.repository.heads:
             porcelain.apply(session.repository, node)
+
+        # DD-33: a created Object left in no collection is orphaned; drop it so
+        # it cannot silently spawn .001 duplicates as a parent.
+        for orphan in adoption.orphaned_objects(created_instances):
+            logging.info(f"DD-33: dropping orphaned created object '{orphan.name}'")
+            bpy.data.objects.remove(orphan)
+
+        adoption.log_final_report(session.repository)
 
     logging.info("Registering timers")
     # Step 4: Register blender timers

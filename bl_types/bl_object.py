@@ -1010,15 +1010,12 @@ class BlObject(ReplicatedDatablock):
 
     @staticmethod
     def resolve(data: dict) -> object:
+        # D-39: UUID is the sole identity. The one-time name pairing of a
+        # pre-hosting .blend copy (Modo A) is done deliberately by the adoption
+        # pass (replication.adoption) with a structural guard, not here - a bare
+        # name fallback fused unrelated homonyms (Modo C) and is removed.
         uuid = data.get("uuid")
-        # Name fallback, so a viewer whose .blend was copied before the session
-        # was hosted - and therefore carries no uuids - pairs with the objects
-        # it already has instead of getting duplicates under bumped names.
-        # Without it every object was recreated, the originals dropped, and
-        # pointers such as an Armature modifier's target left dangling.
-        return resolve_datablock_from_uuid(
-            uuid, bpy.data.objects, data.get("name")
-        )
+        return resolve_datablock_from_uuid(uuid, bpy.data.objects)
 
 
 _type = bpy.types.Object

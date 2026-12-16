@@ -198,13 +198,10 @@ class BlArmature(ReplicatedDatablock):
 
     @staticmethod
     def resolve(data: dict) -> object:
+        # D-39: UUID-only. Name pairing happens once in the adoption pass with a
+        # structural guard (bone-name set), never as an ad-hoc fallback here.
         uuid = data.get('uuid')
-        name = data.get('name')
-        datablock = resolve_datablock_from_uuid(uuid, bpy.data.armatures)
-        if datablock is None:
-            datablock = bpy.data.armatures.get(name)
-
-        return datablock
+        return resolve_datablock_from_uuid(uuid, bpy.data.armatures)
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:
