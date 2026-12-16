@@ -594,6 +594,19 @@ def load_modifiers(dumped_modifiers: list, modifiers: bpy.types.bpy_prop_collect
         loader.load(loaded_modifier, dumped_modifier)
         resolve_modifier_object_refs(loaded_modifier, dumped_modifier)
 
+        # DD-19 (P3-01): the Hook payload must survive load. vertex_indices is a
+        # read-only dynamic RNA array, so the generic Loader cannot resize it;
+        # use the sanctioned setter. matrix_inverse is re-asserted AFTER object
+        # refs resolve, because binding the target recomputes it from the
+        # target's current (possibly posed) matrix; the dump carries rest space.
+        if loaded_modifier.type == "HOOK":
+            indices = dumped_modifier.get("vertex_indices")
+            if indices:
+                loaded_modifier.vertex_indices_set(indices)
+            if dumped_modifier.get("matrix_inverse") is not None:
+                loaded_modifier.matrix_inverse = mathutils.Matrix(
+                    dumped_modifier["matrix_inverse"])
+
         if loaded_modifier.type == "NODES":
             load_modifier_geometry_node_props(dumped_modifier, loaded_modifier)
         elif loaded_modifier.type == "PARTICLE_SYSTEM":
