@@ -38,7 +38,7 @@ from replication.constants import FETCHED, RP_COMMON, STATE_ACTIVE
 from replication.interface import session
 from replication.repository import Repository
 
-from . import bl_types, live_sync, shared_data, timers, utils
+from . import bl_types, cache, live_sync, shared_data, timers, utils
 from .handlers import can_publish, on_scene_update
 from .publication_policy import PublicationPolicy
 from .presence import (SessionStatusWidget, bbox_from_obj,
@@ -243,6 +243,15 @@ def on_connection_end(reason="none"):
     # so tear it down explicitly to avoid orphan sockets or temp keyframes.
     live_sync.shutdown()
     shared_data.session.live_sync_nodes.clear()
+    # DD-06: cierre limpio ⇒ purga solo de escrituras propias; los subárboles
+    # abandonados se reportan (DD-27) y nunca se borran automáticamente.
+    # AC-F4-07 v1.2: el par manifiesto+lock vive hasta el cierre del proceso.
+    cache.purge_own(keep_manifest=True)
+    abandoned = cache.abandoned_subtrees()
+    if abandoned:
+        logging.info(
+            f"Live Sync: {len(abandoned)} abandoned cache subtrees "
+            f"(DD-27 report, never auto-deleted)")
     # The role is per-session: without this reset a former Host who then joins
     # somebody else's session would still pick the broadcaster transport role.
     bpy.context.window_manager.session.is_host = False
@@ -931,15 +940,21 @@ class SessionClearCache(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return True
+        # AC-F4-07 v1.1: con sesión activa los ficheros propios están
+        # referenciados en vivo; purgarlos rompería la sesión en curso.
+        return not session or session.state == 0
 
     def execute(self, context):
-        cache_dir = utils.get_preferences().cache_directory
+        # DD-06/AC-F4-07 v1.1 (INV-3, C-lite): registro propio + manifiestos
+        # de procesos muertos + no reclamados del subárbol propio; nunca el
+        # directorio compartido completo ni identidades ajenas.
         try:
-            for root, dirs, files in os.walk(cache_dir):
-                for name in files:
-                    Path(root, name).unlink()
-
+            removed = cache.purge_manual()
+            kept = getattr(cache, "_last_purge_kept", 0)
+            msg = f"Live Sync: purged {removed} local cache files"
+            if kept:
+                msg += f" ({kept} kept: open in a live process)"
+            self.report({'INFO'}, msg)
         except Exception as e:
             self.report({'ERROR'}, repr(e))
 
@@ -1432,6 +1447,10 @@ def register():
 def unregister():
     if session and session.state == STATE_ACTIVE:
         session.disconnect()
+
+    # DD-06: cierre limpio de la extensión ⇒ purga de escrituras propias
+    cache.purge_own()
+    cache.retry_pending_unlinks()
 
     from bpy.utils import unregister_class
     for cls in reversed(classes):

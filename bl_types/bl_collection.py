@@ -42,7 +42,81 @@ def dump_collection_objects(collection):
     return collection_objects
 
 
+# DEF-08/AC-F4-11 (P4-05c): el unlink y el re-link ocurren en oleadas de apply
+# DISTINTAS (wave 1 deslinka por uuid ausente, wave 2 re-linka tras adopción).
+# Un guard que captura y restaura dentro de la misma llamada no ve nada que
+# restaurar en la wave 2 (el objeto aún no está linkado al capturar). El estado
+# local capturado se guarda aquí hasta que el datablock vuelva a linkarse.
+_pending_view_state = {}
+
+
+def _capture_local_view_state(collection):
+    """Registra el estado LOCAL por vista (ojo del outliner y exclude/hide de
+    LayerCollection) de lo que está linkado AHORA. Lo que ya está deslinkado
+    conserva su entrada pendiente de oleadas anteriores. Si el usuario cambió
+    el estado local entre oleadas (p.ej. desocultó), la entrada se descarta."""
+    try:
+        scenes = list(bpy.data.scenes)
+    except Exception:
+        return
+    for scene in scenes:
+        for vl in scene.view_layers:
+            for ob in collection.objects:
+                key = (scene.name, vl.name, "obj", ob.name)
+                try:
+                    if ob.hide_get(view_layer=vl):
+                        _pending_view_state[key] = True
+                    else:
+                        _pending_view_state.pop(key, None)
+                except Exception:
+                    pass
+            lc = vl.layer_collection.children.get(collection.name)
+            if lc is None:
+                continue
+            for child in collection.children:
+                clc = lc.children.get(child.name)
+                key = (scene.name, vl.name, "lc", collection.name, child.name)
+                if clc is not None:
+                    _pending_view_state[key] = (clc.exclude, clc.hide_viewport)
+                else:
+                    _pending_view_state.pop(key, None)
+
+
+def _restore_local_view_state(collection):
+    """Aplica lo pendiente a lo que acabe de (re-)linkarse en esta colección."""
+    for key, val in list(_pending_view_state.items()):
+        try:
+            scene = bpy.data.scenes.get(key[0])
+            vl = scene.view_layers.get(key[1]) if scene else None
+            if vl is None:
+                _pending_view_state.pop(key, None)
+                continue
+            if key[2] == "obj":
+                ob = bpy.data.objects.get(key[3])
+                if ob is None:
+                    _pending_view_state.pop(key, None)
+                    continue
+                if ob.name in collection.objects.keys():
+                    ob.hide_set(True, view_layer=vl)
+                    _pending_view_state.pop(key, None)
+            else:
+                parent = bpy.data.collections.get(key[3])
+                child = bpy.data.collections.get(key[4])
+                if parent is None or child is None:
+                    _pending_view_state.pop(key, None)
+                    continue
+                if child.name in parent.children.keys():
+                    lc = vl.layer_collection.children.get(parent.name)
+                    clc = lc.children.get(child.name) if lc else None
+                    if clc is not None:
+                        clc.exclude, clc.hide_viewport = val
+                        _pending_view_state.pop(key, None)
+        except Exception:
+            pass
+
+
 def load_collection_objects(dumped_objects, collection):
+    _capture_local_view_state(collection)
     for object in dumped_objects:
         object_ref = utils.find_from_attr('uuid', object, bpy.data.objects)
 
@@ -51,12 +125,14 @@ def load_collection_objects(dumped_objects, collection):
         elif object_ref.name not in collection.objects.keys():
             collection.objects.link(object_ref)
 
-    for object in collection.objects:
+    for object in list(collection.objects):
         if object.uuid not in dumped_objects:
             collection.objects.unlink(object)
+    _restore_local_view_state(collection)
 
 
 def load_collection_childrens(dumped_childrens, collection):
+    _capture_local_view_state(collection)
     for child_collection in dumped_childrens:
         collection_ref = utils.find_from_attr(
             'uuid',
@@ -68,9 +144,10 @@ def load_collection_childrens(dumped_childrens, collection):
         if collection_ref.name not in collection.children.keys():
             collection.children.link(collection_ref)
 
-    for child_collection in collection.children:
+    for child_collection in list(collection.children):
         if child_collection.uuid not in dumped_childrens:
             collection.children.unlink(child_collection)
+    _restore_local_view_state(collection)
 
 
 def resolve_collection_dependencies(collection):

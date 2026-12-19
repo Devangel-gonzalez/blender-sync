@@ -80,7 +80,7 @@ def load_node(node_data: dict, node_tree: bpy.types.ShaderNodeTree):
     # generic loader touch them too makes it try to resize target_node.inputs
     # /outputs to match, which built-in node types reject with "Unable to
     # remove sockets from built-in node".
-    loader.exclude_filter = ["inputs", "outputs"]
+    loader.exclude_filter = ["inputs", "outputs", "image_user"]
     loader.load(target_node, node_data)
     image_uuid = node_data.get('image_uuid', None)
     node_tree_uuid = node_data.get('node_tree_uuid', None)
@@ -91,6 +91,13 @@ def load_node(node_data: dict, node_tree: bpy.types.ShaderNodeTree):
             logging.error(f"Fail to find material image from uuid {image_uuid}")
         else:
             target_node.image = image
+
+    # DD-44: restaurar image_user con guarda por campo/versión.
+    iu_data = node_data.get('image_user')
+    if iu_data and hasattr(target_node, 'image_user'):
+        for k, v in iu_data.items():
+            if hasattr(target_node.image_user, k):
+                setattr(target_node.image_user, k, v)
 
     if node_tree_uuid:
         target_node.node_tree = get_datablock_from_uuid(node_tree_uuid, None)
@@ -175,6 +182,19 @@ def dump_node(node: bpy.types.ShaderNode) -> dict:
     ]
 
     dumped_node = node_dumper.dump(node)
+
+    # DD-44: los ajustes de animación de la imagen viven en image_user
+    # (ImageUser), no en Image. Sin transporte explícito el receptor queda
+    # con los defaults (100/1/0, cíclico/auto off) y el vídeo no se reproduce.
+    if node.type == 'TEX_IMAGE' and hasattr(node, 'image_user'):
+        iu_dumper = Dumper()
+        iu_dumper.depth = 1
+        iu_dumper.include_filter = [
+            k for k in ('frame_duration', 'frame_start', 'frame_offset',
+                        'use_cyclic', 'use_auto_refresh', 'use_deinterlace',
+                        'use_field_order')
+            if hasattr(node.image_user, k)]
+        dumped_node['image_user'] = iu_dumper.dump(node.image_user)
 
     if node.parent:
         dumped_node['parent'] = node.parent.name

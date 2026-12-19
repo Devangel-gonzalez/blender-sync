@@ -22,3 +22,12 @@
 
 - `& "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --factory-startup --command extension build`  
   **Reconstruir el ZIP, porque los arneses ya pasaron y queremos probar la UI real con la puerta local.**
+
+C:\Users\israe\Documents\Blender\Proyectos\L\Test true-level-playblast\LA0206 - Buttfuck - 2 - copia.blend
+
+& "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase4_repro.py -- "C:\Users\israe\Documents\Blender\Proyectos\L\Test true-level-playblast\LA0206 - Buttfuck - 2 - copia.blend" 2>&1 | Tee-Object -FilePath docs\logs\fase4\FASE-4-P4-05e\repro_real.log
+
+
+
+
+

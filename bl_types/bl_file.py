@@ -24,7 +24,7 @@ import bpy
 from replication.protocol import ReplicatedDatablock
 from replication.adoption import file_content_hash
 
-from .. import utils
+from .. import cache, utils
 from ..utils import get_preferences
 
 
@@ -32,10 +32,8 @@ def get_filepath(filename):
     """
     Construct the local filepath
     """
-    return str(Path(
-        utils.get_preferences().cache_directory,
-        filename
-    ))
+    # DD-06: subárbol por peer <hash_endpoint>/<username>/ sin pid
+    return str(cache.peer_cache_dir() / filename)
 
 
 def ensure_unpacked(datablock):
@@ -46,6 +44,24 @@ def ensure_unpacked(datablock):
         datablock.filepath = get_filepath(filename)
 
         datablock.unpack(method="WRITE_ORIGINAL")
+
+        # DD-06: nombre por hash de contenido + escritura atómica + registro
+        p = Path(datablock.filepath)
+        if p.is_file():
+            blob = p.read_bytes()
+            dest = cache.peer_cache_dir() / cache.content_filename(blob, p.suffix)
+            cache.atomic_write(dest, blob)
+            p.unlink(missing_ok=True)
+            datablock.filepath = str(dest)
+
+
+def _dest_for(data: dict) -> Path:
+    # DD-06/D-43: destino nombrado por hash de contenido cuando el payload
+    # lo trae; fallback al nombre para payloads legacy sin hash.
+    h = data.get('hash')
+    if h:
+        return cache.peer_cache_dir() / (h + Path(data.get('name', '')).suffix)
+    return Path(get_filepath(data.get('name', '')))
 
 
 class BlFile(ReplicatedDatablock):
@@ -58,11 +74,11 @@ class BlFile(ReplicatedDatablock):
 
     @staticmethod
     def construct(data: dict) -> object:
-        return Path(get_filepath(data['name']))
+        return _dest_for(data)
 
     @staticmethod
     def resolve(data: dict) -> object:
-        return Path(get_filepath(data['name']))
+        return _dest_for(data)
 
     @staticmethod
     def dump(datablock: object) -> dict:
@@ -106,15 +122,13 @@ class BlFile(ReplicatedDatablock):
         """
 
         try:
-            file = open(datablock, "wb")
-            file.write(data['file'])
+            # DD-06: escritura atómica (temporal + os.replace) + registro propio
+            cache.atomic_write(Path(datablock), data['file'])
 
             if get_preferences().clear_memory_filecache:
                 del data["file"]
-        except IOError:
+        except OSError:
             logging.warning(f"{datablock} doesn't exist, skipping")
-        else:
-            file.close()
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:

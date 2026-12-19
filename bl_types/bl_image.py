@@ -24,6 +24,9 @@ from replication.protocol import ReplicatedDatablock
 from .dump_anything import Dumper, Loader
 from .bl_file import get_filepath
 from .bl_datablock import resolve_datablock_from_uuid
+from replication.adoption import file_content_hash
+
+from .. import cache
 from ..utils import get_preferences
 
 format_to_ext = {
@@ -67,8 +70,27 @@ class BlImage(ReplicatedDatablock):
         loader.load(datablock, data)
 
         # datablock.name = data.get('name')
-        datablock.source = 'FILE'
-        datablock.filepath_raw = get_filepath(data['filename'])
+        packed = data.get('packed')
+        if packed is not None:
+            # DD-13: restaurar los datos empaquetados sin pasar por el caché
+            # ni crear referencia a fichero externo (inmune a mover el .blend).
+            # source FILE + ruta vacía = aspecto de una packed real; data_len
+            # explícito (firma 5.2 pack(data, data_len)).
+            datablock.source = 'FILE'
+            datablock.filepath_raw = ""
+            datablock.pack(data=packed, data_len=len(packed))
+        else:
+            # DD-43: respetar el source del Host (MOVIE/SEQUENCE/FILE).
+            # GENERATED viaja como fichero exportado al caché: el receptor
+            # lo lee como FILE (sus píxeles no se transportan).
+            src = data.get('source') or 'FILE'
+            datablock.source = 'FILE' if src == 'GENERATED' else src
+            h = data.get('file_hash')
+            if h:
+                datablock.filepath_raw = str(
+                    cache.peer_cache_dir() / (h + Path(data['filename']).suffix))
+            else:
+                datablock.filepath_raw = get_filepath(data['filename'])
         color_space_name = data.get("colorspace")
 
         if color_space_name:
@@ -86,11 +108,21 @@ class BlImage(ReplicatedDatablock):
         dumper.depth = 2
         dumper.include_filter = [
             "name",
-            # 'source',
+            'source',
             'size',
             'alpha_mode']
         data.update(dumper.dump(datablock))
         data['colorspace'] = datablock.colorspace_settings.name
+
+        # DD-13 (DEF-03): las imágenes empaquetadas viajan como datos
+        # empaquetados inline, identificadas por el UUID del datablock Image.
+        # No se extraen al caché ni generan nodo de fichero.
+        if datablock.packed_file:
+            data['packed'] = datablock.packed_file.data
+        else:
+            p = Path(bpy.path.abspath(datablock.filepath))
+            if p.is_file():
+                data['file_hash'] = file_content_hash(p.read_bytes())
 
         return data
 
@@ -111,35 +143,11 @@ class BlImage(ReplicatedDatablock):
             logging.error(f"Live Sync: cannot create cache dir {cache_dir}: {e}")
 
         if datablock.packed_file:
-            filename = Path(bpy.path.abspath(datablock.filepath)).name
-
-            # FIX: imagen empaquetada SIN filepath original (portapapeles,
-            # generada+packed, etc.). Sin nombre, save() apuntaba al
-            # DIRECTORIO de cache y fallaba con "Could not open file ...cache".
-            if not filename:
-                ext = format_to_ext.get(datablock.file_format, 'png')
-                filename = f"{bpy.path.clean_name(datablock.name)}.{ext}"
-                logging.info(
-                    f"Live Sync: packed image '{datablock.name}' has no "
-                    f"original path; exporting as '{filename}'")
-
-            original_filepath_raw = datablock.filepath_raw
-            datablock.filepath_raw = get_filepath(filename)
-
-            try:
-                datablock.save()
-            except RuntimeError as e:
-                # Una imagen problemática no debe tumbar todo el hosting:
-                # restaurar y seguir sin su dependencia de archivo.
-                logging.error(
-                    f"Live Sync: could not export image '{datablock.name}' "
-                    f"to cache ({e}); skipping its file dependency")
-                datablock.filepath_raw = original_filepath_raw
-                return deps
-
-            # An image can't be unpacked to the modified path
-            # TODO: make a bug report
-            datablock.unpack(method="REMOVE")
+            # DD-13 (DEF-03): las packed viajan inline en dump/load por UUID
+            # del datablock Image. No se extraen al caché, no se genera nodo
+            # de fichero y NO se mutan los datos del Host (antes save() +
+            # unpack(method="REMOVE") vaciaban el packed del Host).
+            return deps
 
         elif datablock.source == "GENERATED":
             filename = f"{bpy.path.clean_name(datablock.name)}.png"
@@ -151,6 +159,13 @@ class BlImage(ReplicatedDatablock):
                     f"Live Sync: could not export generated image "
                     f"'{datablock.name}' to cache ({e}); skipping")
                 return deps
+            p = Path(datablock.filepath)
+            if p.is_file():
+                blob = p.read_bytes()
+                dest = cache.peer_cache_dir() / cache.content_filename(blob, 'png')
+                cache.atomic_write(dest, blob)
+                p.unlink(missing_ok=True)
+                datablock.filepath = str(dest)
 
         if datablock.filepath:
             path = Path(bpy.path.abspath(datablock.filepath))
@@ -166,7 +181,9 @@ class BlImage(ReplicatedDatablock):
 
     @staticmethod
     def needs_update(datablock: object, data: dict) -> bool:
-        if datablock.is_dirty:
+        # DD-13: los píxeles packed viajan inline; save() escribiría a disco
+        # y mutaría rutas del Host (DEF-03). Solo las no-packed se salvan.
+        if datablock.is_dirty and not datablock.packed_file:
             try:
                 datablock.save()
             except RuntimeError as e:
