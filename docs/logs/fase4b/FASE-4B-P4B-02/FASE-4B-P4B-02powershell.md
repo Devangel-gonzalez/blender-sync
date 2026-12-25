@@ -1,224 +1,261 @@
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git apply --check patches\FASE-4B-P4B-01.patch
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git apply --check patches\FASE-4B-P4B-02.patch
 
-> > PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git apply patches\FASE-4B-P4B-01.patch
+> > PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git apply patches\FASE-4B-P4B-02.patch
 > >
 > > PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git status --short
 > >
+> > M handlers.py
 > > M operators.py
 > > M preferences.py
-> > M replication/interface.py
-> > M replication/porcelain.py
-> > M replication/server.py
-> > M tests/test_fase1b.py
+> > M shared_data.py
+> > M tests/test_live_sync.py
 > > M ui.py
+> > PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --command extension build
+> >
+> > Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
+> > building: true_level_playblast-1.0.0.zip
+> > complete
+> > created: ".\true_level_playblast-1.0.0.zip", 1420868
+> > PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> New-Item -ItemType Directory -Force -Path docs\logs\fase4b\FASE-4B-P4B-02 | Out-Null
+> >
+> > PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_live_sync.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_live_sync.log
+> >
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_livesync_2rwexfcx\multi_user\preferences.py:34: SyntaxWarning:
+> > invalid escape sequence '\.'
+> > En línea: 1 Carácter: 1
 
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git add .
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git commit -m "FASE-4B-P4B-01 - Eliminacion del admin password; el host es el unico admin por lease; kick host-only; icono de estatus por authoritative; Join limpia escena siempre - preferences.py, operators.py, ui.py, replication\repository.py, replication\interface.py, replication\server.py, replication\porcelain.py, tests\test_fase1b.py, logs\fase4b\FASE-4B-P4B-01\*"
-[main d89b3cd] FASE-4B-P4B-01 - Eliminacion del admin password; el host es el unico admin por lease; kick host-only; icono de estatus por authoritative; Join limpia escena siempre - preferences.py, operators.py, ui.py, replication\repository.py, replication\interface.py, replication\server.py, replication\porcelain.py, tests\test_fase1b.py, logs\fase4b\FASE-4B-P4B-01\*
-17 files changed, 22 insertions(+), 105 deletions(-)
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1b.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1c.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1d.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase2.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase3.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_cache.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_repro.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_live_sync.log
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git push
-Enumerating objects: 38, done.
-Counting objects: 100% (38/38), done.
-Delta compression using up to 8 threads
-Compressing objects: 100% (24/24), done.
-Writing objects: 100% (25/25), 20.43 KiB | 1.57 MiB/s, done.
-Total 25 (delta 15), reused 0 (delta 0), pack-reused 0 (from 0)
-remote: Resolving deltas: 100% (15/15), completed with 13 local objects.
-To https://github.com/Devangel-gonzalez/blender-sync.git
-98c1008..d89b3cd main -> main
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2>
+- & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --bac ...
+- ```
+      + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\.':String) [], RemoteException
+      + FullyQualifiedErrorId : NativeCommandError
 
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> python tools/build_replication_fork.py --builder build --output dist/dev
-Builder: python -m build (standard)
+    IP_REGEX =
+  re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
+  C:\Users\israe\AppData\Local\Temp\mu_livesync_2rwexfcx\multi_user\preferences.py:35: SyntaxWarning: invalid escape
+  sequence '\-'
+    HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
+  -9\-]*[A-Za-z0-9])$")
+  ERROR:root:Failed to create default cache directory ({e})
+  C:\Users\israe\AppData\Local\Temp\mu_livesync_2rwexfcx\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid
+  escape sequence '\['
+    NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+  WARNING:root:Animation dep stranded-action is stranded in state 3; forcing it back to UP
+  Staged package at C:\Users\israe\AppData\Local\Temp\mu_livesync_2rwexfcx
+  ```
 
-- Creating isolated environment: venv+pip...
-- Installing packages in isolated environment:
-  - setuptools>=77
-  - wheel
-- Getting build dependencies for wheel...
-  running egg_info
-  creating true_level_replication.egg-info
-  writing true_level_replication.egg-info\PKG-INFO
-  writing dependency_links to true_level_replication.egg-info\dependency_links.txt
-  writing entry points to true_level_replication.egg-info\entry_points.txt
-  writing requirements to true_level_replication.egg-info\requires.txt
-  writing top-level names to true_level_replication.egg-info\top_level.txt
-  writing manifest file 'true_level_replication.egg-info\SOURCES.txt'
-  reading manifest file 'true_level_replication.egg-info\SOURCES.txt'
-  adding license file 'LICENSE'
-  adding license file 'NOTICE.md'
-  writing manifest file 'true_level_replication.egg-info\SOURCES.txt'
-- Installed build dependency versions:
-  - setuptools==84.2.1
-  - wheel==0.48.0
-- Building wheel...
-  running bdist_wheel
-  running build
-  running build_py
-  creating build\lib\replication
-  copying replication\adoption.py -> build\lib\replication
-  copying replication\constants.py -> build\lib\replication
-  copying replication\exception.py -> build\lib\replication
-  copying replication\interface.py -> build\lib\replication
-  copying replication\net.py -> build\lib\replication
-  copying replication\objects.py -> build\lib\replication
-  copying replication\porcelain.py -> build\lib\replication
-  copying replication\protocol.py -> build\lib\replication
-  copying replication\repository.py -> build\lib\replication
-  copying replication\schema.py -> build\lib\replication
-  copying replication\server.py -> build\lib\replication
-  copying replication\ttl.py -> build\lib\replication
-  copying replication\utils.py -> build\lib\replication
-  copying replication\_\_init**.py -> build\lib\replication
-  creating build\lib\replication\net
-  copying replication\net\_\_init**.py -> build\lib\replication\net
-  running egg_info
-  writing true_level_replication.egg-info\PKG-INFO
-  writing dependency_links to true_level_replication.egg-info\dependency_links.txt
-  writing entry points to true_level_replication.egg-info\entry_points.txt
-  writing requirements to true_level_replication.egg-info\requires.txt
-  writing top-level names to true_level_replication.egg-info\top_level.txt
-  reading manifest file 'true_level_replication.egg-info\SOURCES.txt'
-  adding license file 'LICENSE'
-  adding license file 'NOTICE.md'
-  writing manifest file 'true_level_replication.egg-info\SOURCES.txt'
-  installing to build\bdist.win-amd64\wheel
-  running install
-  running install_lib
-  creating build\bdist.win-amd64\wheel
-  creating build\bdist.win-amd64\wheel\replication
-  copying build\lib\replication\adoption.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\constants.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\exception.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\interface.py -> build\bdist.win-amd64\wheel\.\replication
-  creating build\bdist.win-amd64\wheel\replication\net
-  copying build\lib\replication\net\_\_init**.py -> build\bdist.win-amd64\wheel\.\replication\net
-  copying build\lib\replication\net.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\objects.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\porcelain.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\protocol.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\repository.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\schema.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\server.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\ttl.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\utils.py -> build\bdist.win-amd64\wheel\.\replication
-  copying build\lib\replication\_\_init**.py -> build\bdist.win-amd64\wheel\.\replication
-  running install_egg_info
-  Copying true_level_replication.egg-info to build\bdist.win-amd64\wheel\.\true_level_replication-0.10.4-py3.13.egg-info
-  running install_scripts
-  creating build\bdist.win-amd64\wheel\true_level_replication-0.10.4.dist-info\WHEEL
-  creating 'C:\\Users\\israe\\Desktop\\add-on-multi-user-v0.8.2\\dist\\dev\\.tmp-rk7tm1no\\true_level_replication-0.10.4-py3-none-any.whl' and adding 'build\\bdist.win-amd64\\wheel' to it
-  adding 'replication/**init**.py'
-  adding 'replication/adoption.py'
-  adding 'replication/constants.py'
-  adding 'replication/exception.py'
-  adding 'replication/interface.py'
-  adding 'replication/net.py'
-  adding 'replication/objects.py'
-  adding 'replication/porcelain.py'
-  adding 'replication/protocol.py'
-  adding 'replication/repository.py'
-  adding 'replication/schema.py'
-  adding 'replication/server.py'
-  adding 'replication/ttl.py'
-  adding 'replication/utils.py'
-  adding 'replication/net/**init**.py'
-  adding 'true_level_replication-0.10.4.dist-info/licenses/LICENSE'
-  adding 'true_level_replication-0.10.4.dist-info/licenses/NOTICE.md'
-  adding 'true_level_replication-0.10.4.dist-info/METADATA'
-  adding 'true_level_replication-0.10.4.dist-info/WHEEL'
-  adding 'true_level_replication-0.10.4.dist-info/entry_points.txt'
-  adding 'true_level_replication-0.10.4.dist-info/top_level.txt'
-  adding 'true_level_replication-0.10.4.dist-info/RECORD'
-  removing build\bdist.win-amd64\wheel
-  Successfully built true_level_replication-0.10.4-py3-none-any.whl
-  Built local review wheel: C:\Users\israe\Desktop\add-on-multi-user-v0.8.2\dist\dev\true_level_replication-0.10.4-py3-none-any.whl
-  sha256: 604341fcae835c890c9e03c8d7062db4f6defaa1c363a0c2c29a56a3517e6128
-  size: 66414 bytes
-  This wheel is NOT published and does NOT replace wheels/.
-  PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> copy dist\dev\true_level_replication-0.10.4-py3-none-any.whl wheels\
-  PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --command extension build
+=== Addon registration ===
+ok - WindowManager.session exists
+ok - DD-50: global_live_sync property removed
+ok - pose_live_sync property registered
+ok - clients property still registered (not clobbered)
+FAIL - DD-50: wm.session_toggle_live_sync operator removed
+ok - wm.session_datablock_commit operator still registered
+ok - DD-50: global_live_sync attribute absent
+ok - pose_live_sync defaults to on
+ok - DD-50: shared_data.session.live_sync_nodes removed
+ok - DD-50: session state intact (applied_updates preserved)
+ok - LiveSyncTimer defined
+
+=== Wire format ===
+ok - single message round-trips
+ok - batched messages decode
+ok - partial header yields nothing
+ok - split delivery reassembles
+
+=== Matrix serialization ===
+ok - serializes to 4 rows
+ok - each row has 4 components
+ok - matrix survives the round-trip
+ok - decompose recovers the translation
+
+=== TCP transport ===
+ok - viewer connects to the broadcaster
+ok - message is delivered intact
+ok - receiver reports disconnected after stop
+
+=== Temporary keyframe overlay ===
+ok - state moves to INTERACTING on start
+ok - temp keyframe written at frame 30
+ok - Y channel written
+ok - one temp keyframe added to the curve
+ok - pre-existing keyframe at frame 1 untouched
+ok - pre-existing keyframe at frame 50 untouched
+ok - second update rewrites the same keyframe
+ok - no duplicate keyframe created
+ok - old frame cleared
+ok - overlay relocated to the new frame
+ok - cancel removes the keyframe
+ok - curve back to its original 2 keyframes
+ok - state returns to IDLE after end
+ok - no orphaned edit tracking left behind
+ok - missing rotation/scale curves created
+ok - curves we created are removed on confirm
+ok - confirm leaves no orphan keyframe
+
+=== Overwriting an existing keyframe (Case A) ===
+ok - existing keyframe overwritten with the edit
+ok - overwrite did not add a point
+ok - cancel restores the original keyframe value
+ok - cancel restores the original handle
+
+=== Edge cases ===
+ok - unknown armature ignored without tracking
+ok - unknown bone ignored without tracking
+ok - an update after end does not resurrect the overlay
+ok - no overlay tracked after a rejected revival
+ok - no-Action armature gets a temporary Action keyframe (D-60)
+ok - no-Action temporary Action removed and state restored (D-60)
+
+=== Update without a start ===
+ok - an update with no start still opens the overlay
+ok - temp keyframe written from the revived overlay
+
+=== Heartbeat re-sends an unchanged pose ===
+ok - the first update is broadcast
+ok - an unchanged pose is not re-broadcast
+ok - a heartbeat re-broadcasts the unchanged pose
+ok - a heartbeat does not count as motion
+
+=== Client timeline is never altered ===
+ok - viewer frame_current untouched by an overlay
+ok - overlay is written at the Host's frame, not the viewer's
+ok - viewer frame_current untouched by a Host scrub
+ok - overlay followed the Host's scrub
+ok - no frame-follow helper exists on the applier
+
+=== Host streamer ===
+ok - streamer starts IDLE
+ok - no traffic while no transform is running
+ok - streamer stays IDLE
+ok - reset returns to IDLE
+
+=== Commit control is one-shot after F1 removal (DD-50) ===
+ok - is_host() is False by default
+ok - no interactive transform detected while idle
+ok - streamer uses the shared transform predicate
+ok - a selected-but-not-dragged bone does not suppress porcelain
+ok - pose_stream_active() is True only during a real drag
+ok - DD-50: SessionToggleLiveSync operator class removed
+ok - DD-50: global_live_sync setting removed
+ok - Host draws the one-shot commit button (DD-50)
+ok - Host commit button is not a toggle (DD-50)
+ok - viewer draws the one-shot commit button (DD-50)
+ok - viewer commit button is not a toggle (DD-50)
+
+=== Failed apply leaves no stale marker ===
+ok - a failed apply leaves no marker behind
+ok - retrying a failed apply does not accumulate markers
+
+=== Armed push reaches the Action dependency ===
+ok - owned Action dependency committed
+ok - owned Action dependency published
+ok - common-owned Action dependency published
+ok - Action owned by another user is left alone
+ok - non-Action dependencies are left alone
+ok - the node itself is not re-published by the helper
+ok - only a genuinely stranded Action is force-pushed
+ok - committable Actions push as deltas, not full payloads
+
+=== Action delta detects a moved keyframe ===
+ok - test scene exposes a location curve
+ok - moving a keyframe produces a non-empty delta
+
+=== Action delta chain round-trip ===
+ok - test scene exposes a location curve
+ok - inserting a keyframe at frame 75 produces a delta
+ok - sender node.data matches a fresh dump after the patch at 75
+ok - receiver matches a fresh dump after the insert at 75
+ok - inserting a keyframe at frame 90 produces a delta
+ok - sender node.data matches a fresh dump after the patch at 90
+ok - receiver matches a fresh dump after the insert at 90
+
+=== Action delta round-trip: move and delete ===
+ok - test scene exposes a location curve
+ok - move a keyframe: produces a non-empty delta
+ok - move a keyframe: sender node.data matches a fresh dump after patch
+ok - move a keyframe: receiver matches a fresh dump after patch
+ok - delete a keyframe: produces a non-empty delta
+ok - delete a keyframe: sender node.data matches a fresh dump after patch
+ok - delete a keyframe: receiver matches a fresh dump after patch
+
+=== Publish rights on COMMON nodes ===
+ok - the Host may publish a node it owns
+ok - a viewer may not publish, not even a node it owns
+ok - the Host may publish a COMMON node
+ok - a viewer may not publish a COMMON node
+ok - another peer's node is not publishable, not even by the Host
+ok - bl_check_common types are publishable by the Host
+ok - bl_check_common types are not publishable by a viewer
+ok - a missing node is never publishable
+
+=== Host-only explicit publish guards (AC-F1-1..6) ===
+ok - AC-F1-1: Host may publish an owned node
+ok - AC-F1-1: allowed Host publish emits no warning
+ok - AC-F1-1: Client may not publish
+ok - AC-F1-1: denied Client publish emits a WARNING
+ok - AC-F1-1: missing node is not publishable
+ok - AC-F1-1: missing node emits a WARNING
+ok - AC-F1-2: Client commit returns CANCELLED
+ok - AC-F1-2: Client commit emits a WARNING
+ok - AC-F1-2: Client remove returns CANCELLED
+ok - AC-F1-2: Client remove emits a WARNING
+ok - AC-F1-2: Client rights invoke returns CANCELLED
+ok - AC-F1-2: Client rights invoke emits a WARNING
+ok - AC-F1-2: Client rights execute returns CANCELLED
+ok - AC-F1-2: Client rights execute emits a WARNING
+ok - AC-F1-2: Client explicit routes emit zero porcelain calls
+ok - AC-F1-2: Client rights dialog does not open
+ok - AC-F1-3: Host commit still commits and force-pushes
+ok - AC-F1-3: Host remove still calls porcelain.rm
+ok - AC-F1-3: Host rights invoke still opens the dialog
+ok - AC-F1-3: Host rights execute still unlocks for COMMON
+ok - AC-F1-3: Host rights execute still locks for a named client
+ok - AC-F1-4: SessionCommit.poll stays True
+ok - AC-F1-4: SessionPropertyRemoveOperator.poll stays True
+ok - AC-F1-4: SessionPropertyRightOperator.poll stays True
+ok - DD-50: Host and Client both draw the one-shot commit button
+ok - DD-50: global_live_sync setting removed
+
+=== Action reload reuses slots and prunes ===
+ok - the reload keeps exactly one slot
+ok - the slot was reused rather than recreated (identifier survives)
+ok - a curve the dump does not carry is pruned
+ok - the reload preserved the dumped keyframes exactly
+ok - a dumped curve is still present after reload
+ok - the curve keeps the FCurveGroup the dump recorded
+
+=== Modifier object refs survive a reload ===
+ok - the Armature modifier was dumped
+ok - the modifier exists after the reload
+ok - the Armature modifier kept its target object
+ok - a non-Armature object reference is resolved too
+
+=== Multi-turn rotation is preserved ===
+ok - rotation_euler channel was keyed
+ok - 270 degrees is keyed as 270, not normalised to -90
+ok - the keyed value is not the matrix-decomposed one
+ok - a matrix-only payload still keys the overlay
+
+=== Invalidate overlays without restoring ===
+ok - the overlay wrote its temporary keyframe
+ok - invalidate drops the overlay bookkeeping
+ok - invalidate returns the applier to idle
+ok - invalidate leaves the applied curves untouched instead of restoring
+
+=== Unregister ===
+ok - addon unregistered cleanly
+
+152/153 checks passed
+Failed checks:
+
+- DD-50: wm.session_toggle_live_sync operator removed
+  RESULT: FAIL
   Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
-  building: true_level_playblast-1.0.0.zip
-  complete
-  created: ".\true_level_playblast-1.0.0.zip", 1419537
 
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git status
-On branch main
-Your branch is up to date with 'origin/main'.
-Changes not staged for commit:
-(use "git add/rm <file>..." to update what will be committed)
-(use "git restore <file>..." to discard changes in working directory)
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase1b.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase1c.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase1d.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase2.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase3.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase4.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_cache.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_repro.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_live_sync.log
-modified: wheels/true_level_replication-0.10.4-py3-none-any.whl
+Blender quit
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase1b.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_fase1b.log
 
-Untracked files:
-(use "git add <file>..." to include in what will be committed)
-docs/logs/fase4b/FASE-4B-P4B-01/FASE-4B-P4B-01powershell.md
-
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git add .  
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git status
-On branch main
-Your branch is up to date with 'origin/main'.
-
-Changes to be committed:
-(use "git restore --staged <file>..." to unstage)
-new file: docs/logs/fase4b/FASE-4B-P4B-01/FASE-4B-P4B-01powershell.md
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase1b.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase1c.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase1d.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase2.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase4.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_cache.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_repro.log
-deleted: docs/logs/fase4b/FASE-4B-P4B-01/test_live_sync.log
-modified: wheels/true_level_replication-0.10.4-py3-none-any.whl
-
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git commit -m "logs deprecados borrados - FASE-4B-P4B-01powershell.md agregado"
-[main f6599d8] logs deprecados borrados - FASE-4B-P4B-01powershell.md agregado
-11 files changed, 0 insertions(+), 0 deletions(-)
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/FASE-4B-P4B-01powershell.md
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1b.log
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1c.log
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1d.log
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase2.log
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase3.log
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4.log
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_cache.log
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_repro.log
-delete mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_live_sync.log
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git push
-Enumerating objects: 16, done.
-Counting objects: 100% (16/16), done.
-Delta compression using up to 8 threads
-Compressing objects: 100% (7/7), done.
-Writing objects: 100% (9/9), 22.31 KiB | 2.79 MiB/s, done.
-Total 9 (delta 5), reused 0 (delta 0), pack-reused 0 (from 0)
-remote: Resolving deltas: 100% (5/5), completed with 5 local objects.
-To https://github.com/Devangel-gonzalez/blender-sync.git
-d89b3cd..f6599d8 main -> main
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2>
-
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase1b.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_fase1b.log
-
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f1b_apu4cc9j\multi_user\preferences.py:34: SyntaxWarning: invalid
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f1b_q7wmq6i2\multi_user\preferences.py:34: SyntaxWarning: invalid
 > > escape sequence '\.'
 > > En línea: 1 Carácter: 1
 
@@ -229,7 +266,7 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
 
     IP_REGEX =
   re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_f1b_apu4cc9j\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
+  C:\Users\israe\AppData\Local\Temp\mu_f1b_q7wmq6i2\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
   '\-'
     HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
   -9\-]*[A-Za-z0-9])$")
@@ -252,7 +289,7 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
   WARNING:root:Rejected live data update from non-authoritative peer b'viewer'.
   WARNING:root:Authoritative host connection lost; graph is now read-only for all peers (no promotion, no rebind in 1b).
   WARNING:root:Rejected live data update from non-authoritative peer b'viewer'.
-  Staged package at C:\Users\israe\AppData\Local\Temp\mu_f1b_apu4cc9j
+  Staged package at C:\Users\israe\AppData\Local\Temp\mu_f1b_q7wmq6i2
   ```
 
 === Schema declarativo (P1B-01, AC-F1B-15..18) ===
@@ -396,254 +433,9 @@ RESULT: PASS
 Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
 
 Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_live_sync.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_live_sync.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase1c.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_fase1c.log
 
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_livesync_8npttrhh\multi_user\preferences.py:34: SyntaxWarning:
-> > invalid escape sequence '\.'
-> > En línea: 1 Carácter: 1
-
-- & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --bac ...
-- ```
-      + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\.':String) [], RemoteException
-      + FullyQualifiedErrorId : NativeCommandError
-
-    IP_REGEX =
-  re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_livesync_8npttrhh\multi_user\preferences.py:35: SyntaxWarning: invalid escape
-  sequence '\-'
-    HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
-  -9\-]*[A-Za-z0-9])$")
-  ERROR:root:Failed to create default cache directory ({e})
-  C:\Users\israe\AppData\Local\Temp\mu_livesync_8npttrhh\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid
-  escape sequence '\['
-    NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
-  WARNING:root:Animation dep stranded-action is stranded in state 3; forcing it back to UP
-  Staged package at C:\Users\israe\AppData\Local\Temp\mu_livesync_8npttrhh
-  ```
-
-=== Addon registration ===
-ok - WindowManager.session exists
-ok - global_live_sync property registered
-ok - pose_live_sync property registered
-ok - clients property still registered (not clobbered)
-ok - wm.session_toggle_live_sync operator registered
-ok - wm.session_datablock_commit operator still registered
-ok - global_live_sync defaults to off
-ok - pose_live_sync defaults to on
-ok - shared_data.session.live_sync_nodes exists
-ok - live_sync_nodes is a dict
-ok - LiveSyncTimer defined
-
-=== Wire format ===
-ok - single message round-trips
-ok - batched messages decode
-ok - partial header yields nothing
-ok - split delivery reassembles
-
-=== Matrix serialization ===
-ok - serializes to 4 rows
-ok - each row has 4 components
-ok - matrix survives the round-trip
-ok - decompose recovers the translation
-
-=== TCP transport ===
-ok - viewer connects to the broadcaster
-ok - message is delivered intact
-ok - receiver reports disconnected after stop
-
-=== Temporary keyframe overlay ===
-ok - state moves to INTERACTING on start
-ok - temp keyframe written at frame 30
-ok - Y channel written
-ok - one temp keyframe added to the curve
-ok - pre-existing keyframe at frame 1 untouched
-ok - pre-existing keyframe at frame 50 untouched
-ok - second update rewrites the same keyframe
-ok - no duplicate keyframe created
-ok - old frame cleared
-ok - overlay relocated to the new frame
-ok - cancel removes the keyframe
-ok - curve back to its original 2 keyframes
-ok - state returns to IDLE after end
-ok - no orphaned edit tracking left behind
-ok - missing rotation/scale curves created
-ok - curves we created are removed on confirm
-ok - confirm leaves no orphan keyframe
-
-=== Overwriting an existing keyframe (Case A) ===
-ok - existing keyframe overwritten with the edit
-ok - overwrite did not add a point
-ok - cancel restores the original keyframe value
-ok - cancel restores the original handle
-
-=== Edge cases ===
-ok - unknown armature ignored without tracking
-ok - unknown bone ignored without tracking
-ok - an update after end does not resurrect the overlay
-ok - no overlay tracked after a rejected revival
-ok - no-Action armature gets a temporary Action keyframe (D-60)
-ok - no-Action temporary Action removed and state restored (D-60)
-
-=== Update without a start ===
-ok - an update with no start still opens the overlay
-ok - temp keyframe written from the revived overlay
-
-=== Heartbeat re-sends an unchanged pose ===
-ok - the first update is broadcast
-ok - an unchanged pose is not re-broadcast
-ok - a heartbeat re-broadcasts the unchanged pose
-ok - a heartbeat does not count as motion
-
-=== Client timeline is never altered ===
-ok - viewer frame_current untouched by an overlay
-ok - overlay is written at the Host's frame, not the viewer's
-ok - viewer frame_current untouched by a Host scrub
-ok - overlay followed the Host's scrub
-ok - no frame-follow helper exists on the applier
-
-=== Host streamer ===
-ok - streamer starts IDLE
-ok - no traffic while no transform is running
-ok - streamer stays IDLE
-ok - reset returns to IDLE
-
-=== Live Sync toggles follow the master toggle ===
-ok - is_host() is False by default
-ok - no interactive transform detected while idle
-ok - streamer uses the shared transform predicate
-ok - a selected-but-not-dragged bone does not suppress porcelain
-ok - pose_stream_active() is True only during a real drag
-ok - toggle operator stays pollable with the master toggle off
-ok - toggle operator stays pollable with the master toggle on
-ok - Host with Live Sync on draws the armed toggle
-ok - Host armed toggle carries a depress state
-ok - Host with Live Sync off draws the vanilla commit button
-ok - Host vanilla button is not a toggle
-ok - viewer with Live Sync on draws the armed toggle
-ok - viewer armed toggle carries a depress state
-ok - viewer with Live Sync off draws the vanilla commit button
-ok - viewer vanilla button is not a toggle
-
-=== Failed apply leaves no stale marker ===
-ok - a failed apply leaves no marker behind
-ok - retrying a failed apply does not accumulate markers
-
-=== Armed push reaches the Action dependency ===
-ok - owned Action dependency committed
-ok - owned Action dependency published
-ok - common-owned Action dependency published
-ok - Action owned by another user is left alone
-ok - non-Action dependencies are left alone
-ok - the node itself is not re-published by the helper
-ok - only a genuinely stranded Action is force-pushed
-ok - committable Actions push as deltas, not full payloads
-
-=== Action delta detects a moved keyframe ===
-ok - test scene exposes a location curve
-ok - moving a keyframe produces a non-empty delta
-
-=== Action delta chain round-trip ===
-ok - test scene exposes a location curve
-ok - inserting a keyframe at frame 75 produces a delta
-ok - sender node.data matches a fresh dump after the patch at 75
-ok - receiver matches a fresh dump after the insert at 75
-ok - inserting a keyframe at frame 90 produces a delta
-ok - sender node.data matches a fresh dump after the patch at 90
-ok - receiver matches a fresh dump after the insert at 90
-
-=== Action delta round-trip: move and delete ===
-ok - test scene exposes a location curve
-ok - move a keyframe: produces a non-empty delta
-ok - move a keyframe: sender node.data matches a fresh dump after patch
-ok - move a keyframe: receiver matches a fresh dump after patch
-ok - delete a keyframe: produces a non-empty delta
-ok - delete a keyframe: sender node.data matches a fresh dump after patch
-ok - delete a keyframe: receiver matches a fresh dump after patch
-
-=== Publish rights on COMMON nodes ===
-ok - the Host may publish a node it owns
-ok - a viewer may not publish, not even a node it owns
-ok - the Host may publish a COMMON node
-ok - a viewer may not publish a COMMON node
-ok - another peer's node is not publishable, not even by the Host
-ok - bl_check_common types are publishable by the Host
-ok - bl_check_common types are not publishable by a viewer
-ok - a missing node is never publishable
-
-=== Host-only explicit publish guards (AC-F1-1..6) ===
-ok - AC-F1-1: Host may publish an owned node
-ok - AC-F1-1: allowed Host publish emits no warning
-ok - AC-F1-1: Client may not publish
-ok - AC-F1-1: denied Client publish emits a WARNING
-ok - AC-F1-1: missing node is not publishable
-ok - AC-F1-1: missing node emits a WARNING
-ok - AC-F1-2: Client commit returns CANCELLED
-ok - AC-F1-2: Client commit emits a WARNING
-ok - AC-F1-2: Client remove returns CANCELLED
-ok - AC-F1-2: Client remove emits a WARNING
-ok - AC-F1-2: Client rights invoke returns CANCELLED
-ok - AC-F1-2: Client rights invoke emits a WARNING
-ok - AC-F1-2: Client rights execute returns CANCELLED
-ok - AC-F1-2: Client rights execute emits a WARNING
-ok - AC-F1-2: Client toggle arm returns CANCELLED
-ok - AC-F1-2: Client toggle arm emits a WARNING
-ok - AC-F1-2: Client explicit routes emit zero porcelain calls
-ok - AC-F1-2: Client rights dialog does not open
-ok - AC-F1-3: Host commit still commits and force-pushes
-ok - AC-F1-3: Host remove still calls porcelain.rm
-ok - AC-F1-3: Host rights invoke still opens the dialog
-ok - AC-F1-3: Host rights execute still unlocks for COMMON
-ok - AC-F1-3: Host rights execute still locks for a named client
-ok - AC-F1-3: Host toggle arm still finishes
-ok - AC-F1-3: Host toggle arm still commits and force-pushes
-ok - AC-F1-3: Host toggle arm still marks the node armed
-ok - AC-F1-4: SessionCommit.poll stays True
-ok - AC-F1-4: SessionPropertyRemoveOperator.poll stays True
-ok - AC-F1-4: SessionPropertyRightOperator.poll stays True
-ok - AC-F1-4: SessionToggleLiveSync.poll stays True
-ok - AC-F1-6: Client can disarm an armed toggle
-ok - AC-F1-6: disarming removes the local armed marker
-ok - AC-F1-6: Client disarming publishes nothing and warns nothing
-ok - AC-F1-5: Live Sync on draws the same operator for Host and Client
-ok - AC-F1-5: Live Sync off draws the same operator for Host and Client
-
-=== Action reload reuses slots and prunes ===
-ok - the reload keeps exactly one slot
-ok - the slot was reused rather than recreated (identifier survives)
-ok - a curve the dump does not carry is pruned
-ok - the reload preserved the dumped keyframes exactly
-ok - a dumped curve is still present after reload
-ok - the curve keeps the FCurveGroup the dump recorded
-
-=== Modifier object refs survive a reload ===
-ok - the Armature modifier was dumped
-ok - the modifier exists after the reload
-ok - the Armature modifier kept its target object
-ok - a non-Armature object reference is resolved too
-
-=== Multi-turn rotation is preserved ===
-ok - rotation_euler channel was keyed
-ok - 270 degrees is keyed as 270, not normalised to -90
-ok - the keyed value is not the matrix-decomposed one
-ok - a matrix-only payload still keys the overlay
-
-=== Invalidate overlays without restoring ===
-ok - the overlay wrote its temporary keyframe
-ok - invalidate drops the overlay bookkeeping
-ok - invalidate returns the applier to idle
-ok - invalidate leaves the applied curves untouched instead of restoring
-
-=== Unregister ===
-ok - addon unregistered cleanly
-
-166/166 checks passed
-RESULT: PASS
-Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
-
-Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase1c.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_fase1c.log
-
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f1c_1rs8_un4\multi_user\preferences.py:34: SyntaxWarning: invalid
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f1c_akt5m8rn\multi_user\preferences.py:34: SyntaxWarning: invalid
 > > escape sequence '\.'
 > > En línea: 1 Carácter: 1
 
@@ -654,7 +446,7 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
 
     IP_REGEX =
   re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_f1c_1rs8_un4\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
+  C:\Users\israe\AppData\Local\Temp\mu_f1c_akt5m8rn\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
   '\-'
     HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
   -9\-]*[A-Za-z0-9])$")
@@ -734,9 +526,9 @@ RESULT: PASS
 Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
 
 Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase1d.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_fase1d.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase1d.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_fase1d.log
 
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu*f1d_msn3117*\multi_user\preferences.py:34: SyntaxWarning: invalid
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f1d_evo1mozc\multi_user\preferences.py:34: SyntaxWarning: invalid
 > > escape sequence '\.'
 > > En línea: 1 Carácter: 1
 
@@ -747,7 +539,7 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
 
     IP_REGEX =
   re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_f1d_msn3117_\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
+  C:\Users\israe\AppData\Local\Temp\mu_f1d_evo1mozc\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
   '\-'
     HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
   -9\-]*[A-Za-z0-9])$")
@@ -797,9 +589,9 @@ RESULT: PASS
 Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
 
 Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase2.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_fase2.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase2.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_fase2.log
 
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f2_4siumskc\multi_user\preferences.py:34: SyntaxWarning: invalid
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f2_n6lc6f8j\multi_user\preferences.py:34: SyntaxWarning: invalid
 > > escape sequence '\.'
 > > En línea: 1 Carácter: 1
 
@@ -810,12 +602,12 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
 
     IP_REGEX =
   re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_f2_4siumskc\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
+  C:\Users\israe\AppData\Local\Temp\mu_f2_n6lc6f8j\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
   '\-'
     HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
   -9\-]*[A-Za-z0-9])$")
   ERROR:root:Failed to create default cache directory ({e})
-  C:\Users\israe\AppData\Local\Temp\mu_f2_4siumskc\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid escape
+  C:\Users\israe\AppData\Local\Temp\mu_f2_n6lc6f8j\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid escape
   sequence '\['
     NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
   ```
@@ -891,9 +683,9 @@ RESULT: PASS
 Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
 
 Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase3.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_fase3.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase3.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_fase3.log
 
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f3_7_ffpypt\multi_user\preferences.py:34: SyntaxWarning: invalid
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f3_h0ednjgt\multi_user\preferences.py:34: SyntaxWarning: invalid
 > > escape sequence '\.'
 > > En línea: 1 Carácter: 1
 
@@ -904,12 +696,12 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
 
     IP_REGEX =
   re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_f3_7_ffpypt\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
+  C:\Users\israe\AppData\Local\Temp\mu_f3_h0ednjgt\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
   '\-'
     HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
   -9\-]*[A-Za-z0-9])$")
   ERROR:root:Failed to create default cache directory ({e})
-  C:\Users\israe\AppData\Local\Temp\mu_f3_7_ffpypt\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid escape
+  C:\Users\israe\AppData\Local\Temp\mu_f3_h0ednjgt\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid escape
   sequence '\['
     NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
   ```
@@ -937,9 +729,9 @@ RESULT: PASS
 Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
 
 Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase4.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_fase4.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase4.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_fase4.log
 
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4_u0rysmbv\multi_user\preferences.py:34: SyntaxWarning: invalid
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4_teru7bvq\multi_user\preferences.py:34: SyntaxWarning: invalid
 > > escape sequence '\.'
 > > En línea: 1 Carácter: 1
 
@@ -950,14 +742,14 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
 
     IP_REGEX =
   re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_f4_u0rysmbv\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
+  C:\Users\israe\AppData\Local\Temp\mu_f4_teru7bvq\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
   '\-'
     HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
   -9\-]*[A-Za-z0-9])$")
   ERROR:root:Failed to create default cache directory ({e})
-  00:03.062  render           | Video append frame 1
-  00:03.062  render           | Video append frame 2
-  C:\Users\israe\AppData\Local\Temp\mu_f4_u0rysmbv\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid escape
+  00:02.859  render           | Video append frame 1
+  00:02.875  render           | Video append frame 2
+  C:\Users\israe\AppData\Local\Temp\mu_f4_teru7bvq\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid escape
   sequence '\['
     NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
   ```
@@ -988,7 +780,7 @@ ok - AC-F4-02: viaja inline y sin nodo WindowsPath sin UUID
 
 === Frontera: imagen externa real sigue como dependencia de fichero ===
 ok - Frontera: externa real no lleva 'packed'
-ok - Frontera: externa real declara su fichero (got [WindowsPath('C:/Users/israe/AppData/Local/Temp/mu_f4_data_hi2d6ocd/ext_real.png')])
+ok - Frontera: externa real declara su fichero (got [WindowsPath('C:/Users/israe/AppData/Local/Temp/mu_f4_data_fxb9t7je/ext_real.png')])
 
 === Frontera: GENERATED sin pack sigue exportando al cach├® (P4-02) ===
 ok - Frontera: generated exporta al cach├® como hoy (got [WindowsPath('C:/Users/israe/AppData/Local/Temp/6460677a198b1872/israe/e6840a9ae0d477ef6dfaff3aca3e666213046164acbb7265e6ebc25a8a9b7e25.png')])
@@ -1035,9 +827,9 @@ RESULT: PASS
 Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
 
 Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase4_cache.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_fase4_cache.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase4_cache.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_fase4_cache.log
 
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4c_kqcvt6bd\multi_user\preferences.py:34: SyntaxWarning: invalid
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4c_jcddspf4\multi_user\preferences.py:34: SyntaxWarning: invalid
 > > escape sequence '\.'
 > > En línea: 1 Carácter: 1
 
@@ -1048,7 +840,7 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
 
     IP_REGEX =
   re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_f4c_kqcvt6bd\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
+  C:\Users\israe\AppData\Local\Temp\mu_f4c_jcddspf4\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
   '\-'
     HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
   -9\-]*[A-Za-z0-9])$")
@@ -1056,7 +848,7 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
   ```
 
 === AC-F4-03: sub├írbol por peer sin pid ===
-ok - AC-F4-03: <hash_endpoint>/<username>/ creado (got C:\Users\israe\AppData\Local\Temp\mu_f4c_data_u2tkyd28\cachebase\6460677a198b1872\tester)
+ok - AC-F4-03: <hash_endpoint>/<username>/ creado (got C:\Users\israe\AppData\Local\Temp\mu_f4c_data_gc_kiq8g\cachebase\6460677a198b1872\tester)
 ok - AC-F4-03: dos niveles bajo la base, sin componente pid
 
 === AC-F4-03: nombre por hash de contenido ===
@@ -1097,10 +889,10 @@ ok - AC-F4-03: dump de externa real lleva file_hash
 ok - AC-F4-03: load de externa apunta a <sha256>.png del sub├írbol propio
 
 === AC-F4-03: GENERATED exportado con nombre por hash ===
-ok - AC-F4-03: generated queda como <sha256>.png propio (got [WindowsPath('C:/Users/israe/AppData/Local/Temp/mu_f4c_data_u2tkyd28/cachebase/6460677a198b1872/tester/e6840a9ae0d477ef6dfaff3aca3e666213046164acbb7265e6ebc25a8a9b7e25.png')])
+ok - AC-F4-03: generated queda como <sha256>.png propio (got [WindowsPath('C:/Users/israe/AppData/Local/Temp/mu_f4c_data_gc_kiq8g/cachebase/6460677a198b1872/tester/e6840a9ae0d477ef6dfaff3aca3e666213046164acbb7265e6ebc25a8a9b7e25.png')])
 
 === AC-F4-03: ensure_unpacked (font/sound) con nombre por hash ===
-ok - AC-F4-03: unpack at├│mico con nombre por hash (got C:\Users\israe\AppData\Local\Temp\mu_f4c_data_u2tkyd28\cachebase\6460677a198b1872\tester\e6840a9ae0d477ef6dfaff3aca3e666213046164acbb7265e6ebc25a8a9b7e25.png)
+ok - AC-F4-03: unpack at├│mico con nombre por hash (got C:\Users\israe\AppData\Local\Temp\mu_f4c_data_gc_kiq8g\cachebase\6460677a198b1872\tester\e6840a9ae0d477ef6dfaff3aca3e666213046164acbb7265e6ebc25a8a9b7e25.png)
 
 === AC-F4-04/07: cableado de cierre limpio y de no-purga al conectar ===
 ok - AC-F4-04: on_exit y unregister purgan lo propio (cierre limpio)
@@ -1131,9 +923,9 @@ RESULT: PASS
 Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
 
 Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase4_repro.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-01\test_fase4_repro.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase4_repro.py 2>&1 | Tee-Object -FilePath docs\logs\fase4b\FASE-4B-P4B-02\test_fase4_repro.log
 
-> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4r_pafns4z2\multi_user\preferences.py:34: SyntaxWarning: invalid
+> > blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4r_z9inpvo8\multi_user\preferences.py:34: SyntaxWarning: invalid
 > > escape sequence '\.'
 > > En línea: 1 Carácter: 1
 
@@ -1144,16 +936,16 @@ PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender 
 
     IP_REGEX =
   re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])$")
-  C:\Users\israe\AppData\Local\Temp\mu_f4r_pafns4z2\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
+  C:\Users\israe\AppData\Local\Temp\mu_f4r_z9inpvo8\multi_user\preferences.py:35: SyntaxWarning: invalid escape sequence
   '\-'
     HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Za-z0
   -9\-]*[A-Za-z0-9])$")
   ERROR:root:Failed to create default cache directory ({e})
-  C:\Users\israe\AppData\Local\Temp\mu_f4r_pafns4z2\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid escape
+  C:\Users\israe\AppData\Local\Temp\mu_f4r_z9inpvo8\multi_user\bl_types\bl_material.py:43: SyntaxWarning: invalid escape
   sequence '\['
     NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
   WARNING:root:Live Sync: image 'CleanExternal.png.002' points to a missing file:
-  C:\Users\israe\AppData\Local\Temp\mu_f4r_fix_aq56p6r4\no_existe.png
+  C:\Users\israe\AppData\Local\Temp\mu_f4r_fix_6qunkwbj\no_existe.png
   ```
 
 === VP-26 sint├®tico limpio: packed + externa real + GENERATED ===
@@ -1173,45 +965,47 @@ RESULT: PASS
 Blender 5.2.0 LTS (hash fbe6228777e7 built 2026-07-14 01:35:40)
 
 Blender quit
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2>
-
 PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git status
 On branch main
 Your branch is up to date with 'origin/main'.
 
+Changes not staged for commit:
+(use "git add <file>..." to update what will be committed)
+(use "git restore <file>..." to discard changes in working directory)
+modified: handlers.py
+modified: operators.py
+modified: preferences.py
+modified: shared_data.py
+modified: tests/test_live_sync.py
+modified: ui.py
+
 Untracked files:
 (use "git add <file>..." to include in what will be committed)
-docs/logs/fase4b/FASE-4B-P4B-01/test_fase1b.log
-docs/logs/fase4b/FASE-4B-P4B-01/test_fase1c.log
-docs/logs/fase4b/FASE-4B-P4B-01/test_fase1d.log
-docs/logs/fase4b/FASE-4B-P4B-01/test_fase2.log
-docs/logs/fase4b/FASE-4B-P4B-01/test_fase4.log
-docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_cache.log
-docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_repro.log
-docs/logs/fase4b/FASE-4B-P4B-01/test_live_sync.log
+docs/logs/fase4b/FASE-4B-P4B-02/
 
-nothing added to commit but untracked files present (use "git add" to track)
+no changes added to commit (use "git add" and/or "git commit -a")
 PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git add .
-PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git commit -m "FASE-4B-P4B-01 - logs de los tests"  
-[main bf5e778] FASE-4B-P4B-01 - logs de los tests  
- 9 files changed, 0 insertions(+), 0 deletions(-)  
- create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1b.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1c.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase1d.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase2.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase3.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_cache.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_fase4_repro.log
-create mode 100644 docs/logs/fase4b/FASE-4B-P4B-01/test_live_sync.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git commit -m "FASE-4B-P4B-02 - Eliminacion del toggle Live Sync F1; se conserva Pose Live Sync F2 y el commit one-shot; botones de datablock siempre one-shot; handler commitea por estado UP - preferences.py, operators.py, shared_data.py, ui.py, handlers.py, tests\test_live_sync.py, logs\fase4b\FASE-4B-P4B-02\*"
+[main 1b91867] FASE-4B-P4B-02 - Eliminacion del toggle Live Sync F1; se conserva Pose Live Sync F2 y el commit one-shot; botones de datablock siempre one-shot; handler commitea por estado UP - preferences.py, operators.py, shared_data.py, ui.py, handlers.py, tests\test_live_sync.py, logs\fase4b\FASE-4B-P4B-02\*
+16 files changed, 1250 insertions(+), 199 deletions(-)
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/FASE-4B-P4B-02powershell.md
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_fase1b.log
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_fase1c.log
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_fase1d.log
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_fase2.log
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_fase3.log
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_fase4.log
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_fase4_cache.log
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_fase4_repro.log
+create mode 100644 docs/logs/fase4b/FASE-4B-P4B-02/test_live_sync.log
 PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git push
-Enumerating objects: 20, done.
-Counting objects: 100% (20/20), done.
+Enumerating objects: 34, done.
+Counting objects: 100% (34/34), done.
 Delta compression using up to 8 threads
-Compressing objects: 100% (14/14), done.
-Writing objects: 100% (15/15), 20.92 KiB | 1.49 MiB/s, done.
-Total 15 (delta 5), reused 0 (delta 0), pack-reused 0 (from 0)
-remote: Resolving deltas: 100% (5/5), completed with 3 local objects.
+Compressing objects: 100% (23/23), done.
+Writing objects: 100% (23/23), 36.52 KiB | 2.03 MiB/s, done.
+Total 23 (delta 12), reused 0 (delta 0), pack-reused 0 (from 0)
+remote: Resolving deltas: 100% (12/12), completed with 10 local objects.
 To https://github.com/Devangel-gonzalez/blender-sync.git
-f6599d8..bf5e778 main -> main
+313fd21..1b91867 main -> main
 PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2>
