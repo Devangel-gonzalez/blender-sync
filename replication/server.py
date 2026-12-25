@@ -159,6 +159,7 @@ class ServerNetService(threading.Thread):
     def disconnect_client(self, client, reason):
         leaving_client = self.clients.get(client)
         if leaving_client:
+            client_id = leaving_client.get("id")
             # DD-51: rights/COMMON are gone; a leaving Client owns nothing
             # (the Host owns every datablock), so there is nothing to reset.
             # D-53: losing the authoritative connection does NOT promote
