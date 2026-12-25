@@ -164,8 +164,18 @@ def test_registration(bpy, multi_user):
     check("pose_live_sync" in props, "pose_live_sync property registered")
     check("clients" in props, "clients property still registered (not clobbered)")
 
+    # bpy.ops.wm.<name> is a lazy proxy: hasattr() is True even when the
+    # operator is not registered. Probe registration via get_rna_type(),
+    # which raises when the operator does not exist (DD-50 errata 02b).
+    def _wm_op_registered(name):
+        try:
+            getattr(bpy.ops.wm, name).get_rna_type()
+            return True
+        except Exception:
+            return False
+
     check(
-        not hasattr(bpy.ops.wm, "session_toggle_live_sync"),
+        not _wm_op_registered("session_toggle_live_sync"),
         "DD-50: wm.session_toggle_live_sync operator removed",
     )
     check(
