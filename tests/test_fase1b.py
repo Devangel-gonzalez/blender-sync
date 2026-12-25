@@ -317,7 +317,7 @@ def test_publication_policy():
         "AC-F1B-06: handlers.can_publish sigue presente",
     )
     check(
-        not handlers.can_publish(None, "Host", False, False),
+        not handlers.can_publish(None, "Host", False),
         "AC-F1B-06: guarda de rol fase 1 sigue activa (viewer no publica)",
     )
 

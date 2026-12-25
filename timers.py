@@ -293,9 +293,13 @@ class DynamicRightSelectTimer(Timer):
             for obj in bpy.data.objects:
                 object_uuid = getattr(obj, 'uuid', None)
                 if object_uuid:
-                    is_selectable = not session.repository.is_node_readonly(object_uuid)
-                    if obj.hide_select != is_selectable:
-                        obj.hide_select = is_selectable
+                    # DD-51: selection is a local right, decoupled from publish
+                    # rights. Both peers select and move their local objects;
+                    # only publication is Host-only. Keep tracked objects
+                    # selectable (also clears hide_select left by the old
+                    # rights-based gate, so a running session self-heals).
+                    if obj.hide_select:
+                        obj.hide_select = False
                         # Deliberately no applied_updates marker here.
                         # hide_select is absent from BlObject.dump's
                         # include_filter, so this is a local-only change that is
