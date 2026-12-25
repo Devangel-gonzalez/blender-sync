@@ -30,7 +30,6 @@ class BlPointCloud(ReplicatedDatablock):
 
     bl_id = "pointclouds"
     bl_class = bpy.types.PointCloud
-    bl_check_common = False
     bl_icon = 'SPEAKER'
     bl_reload_parent = False
 

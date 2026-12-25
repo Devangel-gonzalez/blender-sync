@@ -46,7 +46,6 @@ class BlParticle(ReplicatedDatablock):
     bl_id = "particles"
     bl_class = bpy.types.ParticleSettings
     bl_icon = "PARTICLES"
-    bl_check_common = False
     bl_reload_parent = False
 
     @staticmethod

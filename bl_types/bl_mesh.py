@@ -66,7 +66,6 @@ class BlMesh(ReplicatedDatablock):
 
     bl_id = "meshes"
     bl_class = bpy.types.Mesh
-    bl_check_common = False
     bl_icon = 'MESH_DATA'
     bl_reload_parent = True
 

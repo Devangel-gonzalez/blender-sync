@@ -195,7 +195,6 @@ def test_publication_policy():
         Disconnect,
         Node,
         RequestServerInfo,
-        Right,
         ServerSnapshot,
         Snapshot,
         UpdateUserMetadata,
@@ -230,7 +229,6 @@ def test_publication_policy():
         Node(uuid="n1", data={"type_id": "SCENE"}, owner="Tester"),
         commit,
         Delete(owner="client", data="n1"),
-        Right(owner="client", data={"uuid": ["n1"], "owner": "Tester"}),
         ServerSnapshot(owner="server", data={"STATE": "INIT", "SIZE": 0, "NODES": []}),
     ]
     repo = _mk_repo(client)
@@ -239,7 +237,7 @@ def test_publication_policy():
         repo.push(sock, obj)
     check(
         len(sock.sent) == 0,
-        "AC-F1B-02: Cliente no envía Node/Commit/Delete/Right/ServerSnapshot (0 sends)",
+        "AC-F1B-02: Cliente no envía Node/Commit/Delete/ServerSnapshot (0 sends)",
     )
 
     # AC-F1B-03: client control/presence traffic still flows
@@ -402,7 +400,7 @@ def test_server_graph_enforcement():
     section("Enforcement de grafo en servidor (P1B-04, AC-F1B-10..14)")
 
     from replication.constants import STATE_SRV_SYNC, STATE_WAITING
-    from replication.objects import Delete, Node, Right, ServerSnapshot
+    from replication.objects import Delete, Node, ServerSnapshot
 
     from replication.constants import STATE_LOBBY
 
@@ -440,7 +438,7 @@ def test_server_graph_enforcement():
     reply = ReplicationObject.from_raw_chunks(svc._command.sent[0][1])
     check(reply.data.get("STATE") == "ACCEPTED", "AC-F1B-11: Host recibe ACCEPTED")
 
-    # --- Delete / Right ---
+    # --- Delete ---
     node = Node(uuid="n1", data={"type_id": "SCENE"}, owner="Host")
     svc._repository.object_store["n1"] = node
 
@@ -449,11 +447,6 @@ def test_server_graph_enforcement():
     svc._command.sent.clear()
     svc.handle_graph_command(del_cmd)
     check("n1" in svc._repository.object_store and not svc._command.sent, "AC-F1B-10: Delete de viewer rechazado antes de aplicar/reenviar")
-
-    right_cmd = Right(owner="viewer", data={"uuid": ["n1"], "owner": "viewer"})
-    right_cmd.sender = b"viewer"
-    svc.handle_graph_command(right_cmd)
-    check(node.owner == "Host", "AC-F1B-14: Right de viewer no cambia ownership")
 
     del_host = Delete(owner="host", data="n1")
     del_host.sender = b"host"

@@ -140,7 +140,6 @@ class BlCurve(ReplicatedDatablock):
 
     bl_id = "curves"
     bl_class = bpy.types.Curve
-    bl_check_common = False
     bl_icon = 'CURVE_DATA'
     bl_reload_parent = False
 

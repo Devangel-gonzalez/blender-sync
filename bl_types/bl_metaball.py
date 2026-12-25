@@ -66,7 +66,6 @@ class BlMetaball(ReplicatedDatablock):
 
     bl_id = "metaballs"
     bl_class = bpy.types.MetaBall
-    bl_check_common = False
     bl_icon = 'META_BALL'
     bl_reload_parent = False
 

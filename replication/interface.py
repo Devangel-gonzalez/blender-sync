@@ -49,7 +49,6 @@ from .objects import (
     Auth,
     Delete,
     Disconnect,
-    Right,
     ServerSnapshot,
     Snapshot,
     UpdateClientsState,
@@ -455,8 +454,8 @@ class Session(object):
             if isinstance(command, ServerSnapshot):
                 self.handle_server_repository_init(command)
 
-            # GRAPH OPERATION (DELETE, CHANGE_RIGHT)
-            if type(command) in [Delete, Right]:
+            # GRAPH OPERATION (DELETE)
+            if type(command) in [Delete]:
                 command.execute(self.repository.object_store)
 
         # DATA IN

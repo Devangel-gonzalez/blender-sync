@@ -31,7 +31,6 @@ class BlWorld(ReplicatedDatablock):
 
     bl_id = "worlds"
     bl_class = bpy.types.World
-    bl_check_common = True
     bl_icon = 'WORLD_DATA'
     bl_reload_parent = False
 

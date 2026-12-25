@@ -19,7 +19,7 @@ import logging
 import sys
 import traceback
 import bpy
-from replication.constants import (FETCHED, RP_COMMON, STATE_ACTIVE,
+from replication.constants import (FETCHED, STATE_ACTIVE,
                                    STATE_LOBBY, UP)
 from replication.exception import NonAuthorizedOperationError
 from replication.interface import session
@@ -233,7 +233,6 @@ class ApplyTimer(Timer):
 
 class AnnotationUpdates(Timer):
     def __init__(self, timeout=1):
-        self._annotating = False
         self._settings = utils.get_preferences()
 
         super().__init__(timeout)
@@ -249,31 +248,12 @@ class AnnotationUpdates(Timer):
             # if an annotation exist and is tracked
             if annotation_gp and annotation_gp.uuid:
                 registered_gp = session.repository.graph.get(annotation_gp.uuid)
+                # DD-51: the Host owns the annotation GP (owner defaults to
+                # the Host); publish while annotating, no lock/unlock round-trip.
                 if is_annotating(bpy.context) and live_sync.is_host():
-                    # try to get the right on it
-                    if registered_gp.owner == RP_COMMON:
-                        self._annotating = True
-                        logging.debug(
-                            "Getting the right on the annotation GP")
-                        porcelain.lock(
-                            session.repository,
-                            [registered_gp.uuid],
-                            ignore_warnings=True,
-                            affect_dependencies=False
-                        )
-
                     if registered_gp.owner == self._settings.username:
                         porcelain.commit(session.repository, annotation_gp.uuid)
                         porcelain.push(session.repository, 'origin', annotation_gp.uuid)
-
-                elif self._annotating:
-                    porcelain.unlock(
-                        session.repository,
-                        [registered_gp.uuid],
-                        ignore_warnings=True,
-                        affect_dependencies=False
-                    )
-                    self._annotating = False
 
 
 class DynamicRightSelectTimer(Timer):
@@ -456,7 +436,7 @@ class ContinuousActionPushTimer(Timer):
             # Solo Actions que tú posees
             if node.data.get('type_id') != 'Action':
                 continue
-            if node.owner not in (username, RP_COMMON):
+            if node.owner != username:
                 continue
 
             try:

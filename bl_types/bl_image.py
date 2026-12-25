@@ -52,7 +52,6 @@ format_to_ext = {
 class BlImage(ReplicatedDatablock):
     bl_id = "images"
     bl_class = bpy.types.Image
-    bl_check_common = False
     bl_icon = 'IMAGE_DATA'
     bl_reload_parent = False
 

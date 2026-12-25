@@ -25,7 +25,6 @@ from replication.constants import (
     ERROR,
     FETCHED,
     MODIFIED,
-    RP_COMMON,
     UP,
     STATE_ACTIVE,
     STATE_SYNCING,
@@ -563,7 +562,7 @@ def draw_property(context, parent, property_uuid, level=0):
 
     # Operations
     have_right_to_modify = (
-        item.owner == settings.username or item.owner == RP_COMMON
+        item.owner == settings.username
     ) and item.state != ERROR
 
     sync_status = icons.icons_col["repository_push"]  # TODO: Link all icons to the right sync (push/merge/issue). For issue use "UNLINKED" for icon
@@ -581,25 +580,17 @@ def draw_property(context, parent, property_uuid, level=0):
             icon=ICONS_PROP_STATES[item.state])
         apply.target = item.uuid
         apply.reset_dependencies = True
-    elif item.state in [MODIFIED, ADDED]:
+    elif item.state in [MODIFIED, ADDED] and have_right_to_modify:
         draw_commit_control(
             detail_item_box, item, icon=ICONS_PROP_STATES[item.state])
     else:
         detail_item_box.label(text="", icon=ICONS_PROP_STATES[item.state])
 
-    right_icon = "DECORATE_UNLOCKED"
-    if not have_right_to_modify:
-        right_icon = "DECORATE_LOCKED"
-
-    if have_right_to_modify:
-        ro = detail_item_box.operator(
-            "wm.session_datablock_owner_set", text="", icon=right_icon)
-        ro.key = property_uuid
-
-        detail_item_box.operator(
-            "wm.session_datablock_ignore", text="", icon="X").property_path = property_uuid
-    else:
-        detail_item_box.label(text="", icon="DECORATE_LOCKED")
+    # DD-51: the rights dialog (owner_set) is gone. The ignore control (X) is
+    # shown to both peers and gated by _host_may_publish (D-49b) inside the
+    # operator, which warns on the Client without greying the button out.
+    detail_item_box.operator(
+        "wm.session_datablock_ignore", text="", icon="X").property_path = property_uuid
 
 
 class SESSION_PT_sync(bpy.types.Panel):

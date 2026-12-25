@@ -68,7 +68,6 @@ class BlFile(ReplicatedDatablock):
     bl_id = 'file'
     bl_name = "file"
     bl_class = Path
-    bl_check_common = False
     bl_icon = 'FILE'
     bl_reload_parent = True
 

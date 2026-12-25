@@ -27,7 +27,7 @@ from datetime import datetime
 
 
 from . import net
-from .constants import FETCHED, RP_COMMON, STATE_INITIAL
+from .constants import FETCHED, STATE_INITIAL
 from .exception import NonAuthorizedOperationError
 from .protocol import DataTranslationProtocol
 from .objects import Commit, Node, ReplicationObject
@@ -274,7 +274,7 @@ class Repository:
         node = self.graph.get(node_id)
         if node is None:
             logging.warning(f"Node {node_id} not found in graph")
-        if node and node.owner not in [self.username, RP_COMMON]:
+        if node and node.owner != self.username:
             raise NonAuthorizedOperationError(
                 f"Not authorized to modify the node {node_id}"
             )
@@ -287,7 +287,7 @@ class Repository:
         :return: bool
         """
         node = self.graph.get(node_id)
-        return node and (node.owner in [self.username, RP_COMMON])
+        return node and (node.owner == self.username)
 
     def push(self, socket, replication_object, identity=None, force=False):
         # D-52 (phase 1b): single local egress gate. The policy may return a

@@ -640,7 +640,6 @@ class BlObject(ReplicatedDatablock):
 
     bl_id = "objects"
     bl_class = bpy.types.Object
-    bl_check_common = False
     bl_icon = "OBJECT_DATA"
     bl_reload_parent = False
 

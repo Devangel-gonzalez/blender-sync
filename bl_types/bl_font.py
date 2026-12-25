@@ -27,7 +27,6 @@ from .bl_file import ensure_unpacked, get_filepath
 class BlFont(ReplicatedDatablock):
     bl_id = "fonts"
     bl_class = bpy.types.VectorFont
-    bl_check_common = False
     bl_icon = 'FILE_FONT'
     bl_reload_parent = False
 

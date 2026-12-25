@@ -31,7 +31,6 @@ class BlNodeGroup(ReplicatedDatablock):
 
     bl_id = "node_groups"
     bl_class = bpy.types.NodeTree
-    bl_check_common = False
     bl_icon = 'NODETREE'
     bl_reload_parent = False
 

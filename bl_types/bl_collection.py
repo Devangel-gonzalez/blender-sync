@@ -165,7 +165,6 @@ class BlCollection(ReplicatedDatablock):
     bl_id = "collections"
     bl_icon = 'FILE_FOLDER'
     bl_class = bpy.types.Collection
-    bl_check_common = True
     bl_reload_parent = False
 
     use_delta = True

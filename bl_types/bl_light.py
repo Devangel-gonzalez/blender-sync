@@ -30,7 +30,6 @@ class BlLight(ReplicatedDatablock):
 
     bl_id = "lights"
     bl_class = bpy.types.Light
-    bl_check_common = False
     bl_icon = 'LIGHT_DATA'
     bl_reload_parent = False
 

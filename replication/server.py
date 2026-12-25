@@ -44,7 +44,6 @@ from replication import __version__
 from replication.constants import (
     CLIENT_PING_FREQUENCY,
     CONNECTION_TIMEOUT,
-    RP_COMMON,
     STATE_ACTIVE,
     STATE_DATA_PENDING,
     STATE_INITIAL,
@@ -59,7 +58,6 @@ from replication.objects import (
     Delete,
     Disconnect,
     Kick,
-    Right,
     ServerSnapshot,
     Snapshot,
     UpdateClientsState,
@@ -161,23 +159,8 @@ class ServerNetService(threading.Thread):
     def disconnect_client(self, client, reason):
         leaving_client = self.clients.get(client)
         if leaving_client:
-            client_id = leaving_client.get("id")
-            locked_nodes = [
-                n.uuid for n in self._repository.graph.values() if n.owner == client_id
-            ]
-
-            if locked_nodes:
-                reset_right = Right(
-                    owner="server", data={"uuid": locked_nodes, "owner": RP_COMMON}
-                )
-
-                logging.debug(f"Changing node {locked_nodes} rights to COMMON")
-
-                for cli in list(self.clients.keys()):
-                    if cli != client:
-                        self._repository.push(self._command, reset_right, identity=cli)
-                        reset_right.execute(self._repository.object_store)
-
+            # DD-51: rights/COMMON are gone; a leaving Client owns nothing
+            # (the Host owns every datablock), so there is nothing to reset.
             # D-53: losing the authoritative connection does NOT promote
             # anyone else, and 1b does not rebind authority (a reconnecting
             # Host must restart the session). The lease stays consumed.
@@ -438,7 +421,7 @@ class ServerNetService(threading.Thread):
                 )
 
     def handle_graph_command(self, command):
-        """D-53 / AC-F1B-10+14: Delete/Right only from the authoritative
+        """D-53 / AC-F1B-10+14: Delete only from the authoritative
         Host. Reject before executing and before rebroadcast."""
         if not self._is_authoritative(command.sender):
             logging.warning(
@@ -546,7 +529,7 @@ class ServerNetService(threading.Thread):
                     )
 
                 # OTHERS
-                if type(command) in [Delete, Right]:
+                if type(command) in [Delete]:
                     self.handle_graph_command(command)
 
             # PENDING AUTH RESOLUTION - a client that authenticated is held

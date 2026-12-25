@@ -25,7 +25,7 @@ that covers every current and future caller of ``Repository.push``.
 
 Classification (order §4.1):
 
-  graph mutation   Node, Commit, Delete, Right, ServerSnapshot
+  graph mutation   Node, Commit, Delete, ServerSnapshot
                    -> Host only; a Client never publishes the shared graph.
   presence         UpdateUserMetadata
                    -> both roles, but only PRESENCE_METADATA_KEYS survive;
@@ -35,7 +35,7 @@ Classification (order §4.1):
                    -> unchanged for both roles (Kick is audited, not
                       converted, per ADR §6.3 / order §4.1).
 
-The Host's existing owner/RP_COMMON/bl_check_common semantics are NOT
+The Host's owner semantics (DD-51: owner == Host, no COMMON) are NOT
 changed here: they live in ``handlers.can_publish`` and
 ``Repository.assert_modification_rights`` and keep applying upstream of this
 gate. This policy only adds the role rule on top.
@@ -54,7 +54,6 @@ from replication.objects import (
     Commit,
     Delete,
     Node,
-    Right,
     ServerSnapshot,
     UpdateUserMetadata,
 )
@@ -64,7 +63,7 @@ ROLE_HOST = "host"
 ROLE_CLIENT = "client"
 
 # Mutations of the shared replication graph. Only the Host may emit these.
-GRAPH_MUTATION_TYPES = (Node, Commit, Delete, Right, ServerSnapshot)
+GRAPH_MUTATION_TYPES = (Node, Commit, Delete, ServerSnapshot)
 
 
 class PublicationPolicy:

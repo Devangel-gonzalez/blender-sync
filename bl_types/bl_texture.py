@@ -30,7 +30,6 @@ class BlTexture(ReplicatedDatablock):
 
     bl_id = "textures"
     bl_class = bpy.types.Texture
-    bl_check_common = False
     bl_icon = 'TEXTURE'
     bl_reload_parent = False
 

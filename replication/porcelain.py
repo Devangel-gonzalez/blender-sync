@@ -3,7 +3,7 @@ import traceback
 from uuid import uuid4
 
 from . import net
-from .constants import ADDED, COMMITED, FETCHED, RP_COMMON, UP
+from .constants import ADDED, COMMITED, FETCHED, UP
 from .exception import (
     NonAuthorizedOperationError,
     UnsupportedTypeError,
@@ -15,7 +15,6 @@ from .objects import (
     Node,
     ReplicationObject,
     RequestServerInfo,
-    Right,
     UpdateUserMetadata,
 )
 from .repository import Remote, Repository
@@ -40,9 +39,7 @@ def add(
     :raise: UnsupportedTypeError
     """
     if repostitory.rdp.get_implementation(datablock):
-        default_owner = RP_COMMON
-
-        new_owner = owner if owner else default_owner
+        new_owner = owner if owner else repostitory.username
         new_node = Node(
             owner=new_owner, instance=datablock, dependencies=dependencies, state=ADDED
         )
@@ -276,92 +273,6 @@ def push(repository: Repository, remote: str, node_id, force=False):
 
         node.state = UP
         node.last_commit = None
-
-
-def lock(
-    repository: Repository,
-    node_ids: list,
-    new_owner: str = None,
-    ignore_warnings: bool = True,
-    affect_dependencies: bool = True,
-):
-    """Lock a node to the local repository user or to the given one
-
-    :param repository: target repository
-    :type repository: Repository
-    :param uuid: node key
-    :type uuid: string
-    :param new_owner: new owner id
-    :type new_owner: string
-    :param ignore_warnings: ignore NonAuthorizedOperationError
-    :type ignore_warnings: bool
-    :param affect_dependencies: change dependencies owner
-    :type affect_dependencies: bool
-
-    """
-    new_owner = repository.username if new_owner is None else new_owner
-    locked_nodes = node_ids if isinstance(node_ids, list) else [node_ids]
-    # find dependencies
-    if affect_dependencies:
-        for node in node_ids:
-            for dependency in repository.graph.rbfs_from(node):
-                if dependency not in locked_nodes:
-                    try:
-                        repository.assert_modification_rights(dependency)
-                    except NonAuthorizedOperationError:
-                        logging.debug(f"Node {dependency} already locked.")
-                        continue
-                    else:
-                        locked_nodes.append(dependency)
-
-    # Setup the right override command
-    right_command = Right(
-        owner=repository.username, data={"uuid": locked_nodes, "owner": new_owner}
-    )
-
-    repository.push(repository.remote.command, right_command)
-
-
-def unlock(
-    repository: Repository,
-    node_ids: list,
-    ignore_warnings: bool = True,
-    affect_dependencies: bool = True,
-):
-    """Release a node to COMMON rights
-
-    :param repository: target repository
-    :type repository: Repository
-    :param uuid: node key
-    :type uuid: string
-    :param new_owner: new owner id
-    :type new_owner: string
-    :param ignore_warnings: ignore NonAuthorizedOperationError
-    :type ignore_warnings: bool
-    :param affect_dependencies: change dependencies owner
-    :type affect_dependencies: bool
-
-    """
-    unlocked_nodes = node_ids if isinstance(node_ids, list) else [node_ids]
-    # find dependencies
-    if affect_dependencies:
-        for node in node_ids:
-            for dependency in repository.graph.rbfs_from(node):
-                if dependency not in unlocked_nodes:
-                    try:
-                        repository.assert_modification_rights(dependency)
-                    except NonAuthorizedOperationError:
-                        logging.debug(f"Node {dependency} already locked.")
-                        continue
-                    else:
-                        unlocked_nodes.append(dependency)
-
-    # Setup the right override command
-    right_command = Right(
-        owner=repository.username, data={"uuid": unlocked_nodes, "owner": RP_COMMON}
-    )
-
-    repository.push(repository.remote.command, right_command)
 
 
 def kick(repository: Repository, username: str):

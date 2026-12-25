@@ -34,7 +34,6 @@ class BlLattice(ReplicatedDatablock):
 
     bl_id = "lattices"
     bl_class = bpy.types.Lattice
-    bl_check_common = False
     bl_icon = 'LATTICE_DATA'
     bl_reload_parent = False
 

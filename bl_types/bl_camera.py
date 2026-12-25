@@ -30,7 +30,6 @@ class BlCamera(ReplicatedDatablock):
 
     bl_id = "cameras"
     bl_class = bpy.types.Camera
-    bl_check_common = False
     bl_icon = 'CAMERA_DATA'
     bl_reload_parent = False
 

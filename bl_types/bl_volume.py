@@ -34,7 +34,6 @@ class BlVolume(ReplicatedDatablock):
 
     bl_id = "volumes"
     bl_class = bpy.types.Volume
-    bl_check_common = False
     bl_icon = 'VOLUME_DATA'
     bl_reload_parent = False
 

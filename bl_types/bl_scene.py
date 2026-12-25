@@ -406,7 +406,6 @@ class BlScene(ReplicatedDatablock):
 
     bl_id = "scenes"
     bl_class = bpy.types.Scene
-    bl_check_common = True
     bl_icon = 'SCENE_DATA'
     bl_reload_parent = False
 

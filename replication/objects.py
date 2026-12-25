@@ -164,20 +164,6 @@ class Delete(Command):
             del graph[self.data]
 
 
-class Right(Command):
-    type_num = 5
-
-    def execute(self, graph):
-        assert self.data
-        nodes_ids = self.data.get("uuid")
-        new_owner = self.data.get("owner")
-
-        for node_id in nodes_ids:
-            node = graph.get(node_id)
-            if node:
-                node.owner = new_owner
-
-
 class Config(Command):
     type_num = 6
     pass
@@ -235,7 +221,6 @@ OBJECT_CLASSES = (
     ServerSnapshot,
     Snapshot,
     Config,
-    Right,
     Delete,
     RequestServerInfo,
 )

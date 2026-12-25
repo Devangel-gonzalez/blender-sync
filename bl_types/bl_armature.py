@@ -70,7 +70,6 @@ class BlArmature(ReplicatedDatablock):
 
     bl_id = "armatures"
     bl_class = bpy.types.Armature
-    bl_check_common = False
     bl_icon = 'ARMATURE_DATA'
     bl_reload_parent = False
 

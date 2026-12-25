@@ -34,7 +34,7 @@ import bpy
 import mathutils
 from bpy_extras.io_utils import ExportHelper, ImportHelper
 from replication import adoption, porcelain
-from replication.constants import FETCHED, RP_COMMON, STATE_ACTIVE
+from replication.constants import FETCHED, STATE_ACTIVE
 from replication.interface import session
 from replication.repository import Repository
 
@@ -603,9 +603,7 @@ def _host_may_publish(operator, node_uuid) -> bool:
             {'WARNING'},
             "Only the Host publishes changes; this session is a viewer.")
         return False
-    check_common = session.repository.rdp.get_implementation(node.instance).bl_check_common
-    if can_publish(node, session.repository.username,
-                   check_common, live_sync.is_host()):
+    if can_publish(node, session.repository.username, live_sync.is_host()):
         return True
     operator.report(
         {'WARNING'},
@@ -638,59 +636,6 @@ class SessionPropertyRemoveOperator(bpy.types.Operator):
                 {'ERROR'},
                 "Non authorized operation")
             return {"CANCELLED"}
-
-
-class SessionPropertyRightOperator(bpy.types.Operator):
-    bl_idname = "wm.session_datablock_owner_set"
-    bl_label = "Change modification rights"
-    bl_description = "Modify the owner of the target datablock"
-    bl_options = {"REGISTER"}
-
-    key: bpy.props.StringProperty(default="None")
-    recursive: bpy.props.BoolProperty(default=True)
-
-    @classmethod
-    def poll(cls, context):
-        return True
-
-    def invoke(self, context, event):
-        if not _host_may_publish(self, self.key):
-            return {"CANCELLED"}
-        wm = context.window_manager
-        return wm.invoke_props_dialog(self)
-
-    def draw(self, context):
-        layout = self.layout
-        runtime_settings = context.window_manager.session
-
-        row = layout.row()
-        row.label(text="Give the owning rights to:")
-        row.prop(runtime_settings, "clients", text="")
-        row = layout.row()
-        row.label(text="Affect dependencies")
-        row.prop(self, "recursive", text="")
-
-    def execute(self, context):
-        if not _host_may_publish(self, self.key):
-            return {"CANCELLED"}
-        runtime_settings = context.window_manager.session
-
-        if session:
-            if runtime_settings.clients == RP_COMMON:
-                porcelain.unlock(session.repository,
-                                 [self.key],
-                                 ignore_warnings=True,
-                                 affect_dependencies=self.recursive)
-            else:
-                porcelain.lock(
-                    session.repository,
-                    [self.key],
-                    runtime_settings.clients,
-                    ignore_warnings=True,
-                    affect_dependencies=self.recursive,
-                )
-
-        return {"FINISHED"}
 
 
 class SessionSnapUserOperator(bpy.types.Operator):
@@ -1348,7 +1293,6 @@ classes = (
     SessionPropertyRemoveOperator,
     SessionSnapUserOperator,
     SessionSnapTimeOperator,
-    SessionPropertyRightOperator,
     SessionApply,
     SessionCommit,
     SessionKickOperator,

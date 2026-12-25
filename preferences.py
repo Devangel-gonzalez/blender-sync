@@ -24,7 +24,6 @@ from pathlib import Path
 from uuid import uuid4
 
 import bpy
-from replication.constants import RP_COMMON
 from replication.interface import session
 
 from . import bl_types, environment, shared_data, ui
@@ -541,7 +540,7 @@ class SessionPrefs(bpy.types.AddonPreferences):
 
 
 def client_list_callback(scene, context):
-    items = [(RP_COMMON, RP_COMMON, "")]
+    items = []
 
     username = get_preferences().username
 

@@ -28,7 +28,6 @@ from .bl_datablock import resolve_datablock_from_uuid
 class BlSound(ReplicatedDatablock):
     bl_id = "sounds"
     bl_class = bpy.types.Sound
-    bl_check_common = False
     bl_icon = 'SOUND'
     bl_reload_parent = False
 

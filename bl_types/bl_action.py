@@ -384,7 +384,6 @@ class BlAction(ReplicatedDatablock):
 
     bl_id = "actions"
     bl_class = bpy.types.Action
-    bl_check_common = False
     bl_icon = 'ACTION_TWEAK'
     bl_reload_parent = False
 

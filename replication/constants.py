@@ -48,9 +48,6 @@ STATE_LOBBY = 10
 # client that isn't reachable on the data channel yet.
 STATE_DATA_PENDING = 11
 
-# rights
-RP_COMMON = "COMMON"
-
 # Differential methodology
 DIFF_BINARY = 0
 DIFF_JSON = 1

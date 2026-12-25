@@ -20,7 +20,7 @@ import logging
 import bpy
 from bpy.app.handlers import persistent
 from replication import porcelain
-from replication.constants import (ADDED, COMMITED, RP_COMMON, STATE_ACTIVE,
+from replication.constants import (ADDED, COMMITED, STATE_ACTIVE,
                                    STATE_SYNCING, UP)
 from replication.exception import ContextError, NonAuthorizedOperationError
 from replication.interface import session
@@ -68,7 +68,7 @@ def update_external_dependencies():
     nodes_ids = [n.uuid for n in session.repository.graph.values() if n.data['type_id'] in external_types]
     for node_id in nodes_ids:
         node = session.repository.graph.get(node_id)
-        if node and node.owner in [session.repository.username, RP_COMMON]:
+        if node and node.owner == session.repository.username:
             porcelain.commit(session.repository, node_id)
             porcelain.push(session.repository, 'origin', node_id)
 
@@ -91,7 +91,7 @@ def push_animation_dependencies(node):
         dep = repository.graph.get(dep_uuid)
         if dep is None or (dep.data or {}).get('type_id') != 'Action':
             continue
-        if dep.owner not in (username, RP_COMMON):
+        if dep.owner != username:
             continue
         try:
             # porcelain.commit only accepts ADDED or UP; porcelain.push only
@@ -131,39 +131,21 @@ def push_animation_dependencies(node):
             logging.error(e)
 
 
-def can_publish(node, username: str, check_common: bool, host_peer: bool) -> bool:
+def can_publish(node, username: str, host_peer: bool) -> bool:
     """Whether this peer may commit and push the node.
 
-    Ownership alone cannot express the rule that the Client never commits or
-    pushes. porcelain.assert_modification_rights accepts a node owned by the
-    peer *or* by RP_COMMON, so at library level COMMON means "any peer may
-    modify". Meanwhile every node added without an explicit owner is COMMON
-    (porcelain.add defaults to RP_COMMON and children inherit it) and BlAction
-    sets bl_check_common = False - so a COMMON Action satisfied neither branch
-    of the old test, and no peer could ever publish a keyframe edit.
-
-    README 1.4 makes the Host the owner of the datablocks and the Client a
-    passive receiver, so the Host is the only peer allowed to push COMMON nodes.
-    Letting a viewer through would also echo its applies back: its rejection was
-    logged as an ownership failure rather than a remote echo, so the
-    applied_updates filter does not catch that path.
+    DD-51: rights/COMMON are gone. The Host owns every datablock
+    (porcelain.add defaults to repository.username) and is the only peer that
+    publishes; the Client is a passive receiver (README 1.4) that never commits
+    or pushes. Ownership is the Host's username, so the rule reduces to role +
+    owner. The old COMMON / bl_check_common branches let a viewer publish
+    Collections and Actions, which tore the Host's objects down; they are gone.
     """
     if node is None:
         return False
-    # The Client is a passive receiver (README 1.4) with no commit/push
-    # capability at all, and that cannot be delegated to ownership:
-    # porcelain.assert_modification_rights accepts RP_COMMON for any peer, and
-    # the bl_check_common types (Collection, Scene, World) pass for anyone too.
-    # A viewer was therefore committing and pushing Collections, the Host
-    # applied them, objects got torn down and rebuilt - flooding the Host log
-    # with "StructRNA of type Object has been removed" and breaking the
-    # armature's link to its Action, which is how every keyframe on the viewer
-    # vanished until a forced full-node push resynced it.
     if not host_peer:
         return False
-    if node.owner == username or check_common:
-        return True
-    return node.owner == RP_COMMON
+    return node.owner == username
 
 
 @persistent
@@ -232,13 +214,11 @@ def on_scene_update(scene):
                         f"Live Sync: Action {action_uuid} rejected - not a node "
                         f"in the replication graph")
                 else:
-                    action_impl = session.repository.rdp.get_implementation(update.id)
-                    if not (action_node.owner == session.repository.username
-                            or action_impl.bl_check_common):
+                    if action_node.owner != session.repository.username:
                         logging.info(
                             f"Live Sync: Action {action_uuid} rejected - owner "
                             f"is '{action_node.owner}', not "
-                            f"'{session.repository.username}' and not common")
+                            f"'{session.repository.username}'")
 
         if distant_uuids:
             logging.debug(f"Ignoring distant update of {sorted(distant_uuids)}")
@@ -259,10 +239,7 @@ def on_scene_update(scene):
                 if not node:
                     continue
                     
-                check_common = session.repository.rdp.get_implementation(update.id).bl_check_common
-
-                if can_publish(node, session.repository.username,
-                               check_common, host_peer):
+                if can_publish(node, session.repository.username, host_peer):
                     logging.debug(f"Evaluate {update.id.name}")
                     
 

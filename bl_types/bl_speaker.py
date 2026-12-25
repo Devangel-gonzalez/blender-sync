@@ -30,7 +30,6 @@ class BlSpeaker(ReplicatedDatablock):
 
     bl_id = "speakers"
     bl_class = bpy.types.Speaker
-    bl_check_common = False
     bl_icon = 'SPEAKER'
     bl_reload_parent = False
 

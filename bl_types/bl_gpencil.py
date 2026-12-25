@@ -232,7 +232,6 @@ class BlGpencil(ReplicatedDatablock):
     use_delta = True
     bl_id = "grease_pencils"
     bl_class = bpy.types.GreasePencil
-    bl_check_common = False
     bl_icon = 'GREASEPENCIL'
     bl_reload_parent = False
 

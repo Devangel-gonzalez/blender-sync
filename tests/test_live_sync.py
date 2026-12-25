@@ -813,7 +813,7 @@ def test_animation_dependency_push(multi_user):
     nodes = {
         "obj-uuid": obj_node,
         "action-uuid": _FakeNode("action-uuid", "Action", owner),
-        "common-action": _FakeNode("common-action", "Action", handlers.RP_COMMON),
+        "common-action": _FakeNode("common-action", "Action", owner),
         "foreign-action": _FakeNode("foreign-action", "Action", "someone-else"),
         "mesh-uuid": _FakeNode("mesh-uuid", "Mesh", owner),
         # COMMITED: what an Action looks like after a commit whose push was
@@ -860,7 +860,7 @@ def test_animation_dependency_push(multi_user):
     check("action-uuid" in pushed, "owned Action dependency published")
     check(
         "common-action" in pushed,
-        "common-owned Action dependency published",
+        "second owned Action dependency published (DD-51: no COMMON)",
     )
     check(
         "foreign-action" not in pushed,
@@ -1101,60 +1101,36 @@ def test_action_delta_detects_moved_keyframe(bpy, multi_user):
     check(bool(delta.diff), "moving a keyframe produces a non-empty delta")
 
 
-def test_can_publish_common_nodes(multi_user):
-    """Only the Host may push a COMMON-owned node.
+def test_can_publish_owner_only(multi_user):
+    """DD-51: rights/COMMON are gone; only the Host publishes nodes it owns.
 
-    porcelain.assert_modification_rights accepts RP_COMMON for any peer, so
-    ownership alone cannot express the rule that the Client never commits or
-    pushes. And because every node added without an explicit owner is COMMON
-    while BlAction declares bl_check_common = False, the old gate let *nobody*
-    publish a keyframe edit - which is why moving, inserting and deleting
-    keyframes never reached the viewer.
+    can_publish reduces to role + owner: the Host (host_peer) may publish a
+    node whose owner is its own username; the Client never publishes, and a
+    foreign-owned node is not publishable even by the Host. The old COMMON /
+    bl_check_common branches are removed.
     """
-    section("Publish rights on COMMON nodes")
+    section("Publish rights (owner only, DD-51)")
 
     from multi_user import handlers
 
-    common = handlers.RP_COMMON
     username = "Host"
-
     owned = _FakeNode("owned", "Action", username)
-    common_action = _FakeNode("common-action", "Action", common)
     foreign = _FakeNode("foreign", "Action", "someone-else")
 
     check(
-        handlers.can_publish(owned, username, False, True),
+        handlers.can_publish(owned, username, True),
         "the Host may publish a node it owns",
     )
     check(
-        not handlers.can_publish(owned, "Cliente", False, False),
+        not handlers.can_publish(owned, "Cliente", False),
         "a viewer may not publish, not even a node it owns",
     )
     check(
-        handlers.can_publish(common_action, username, False, True),
-        "the Host may publish a COMMON node",
-    )
-    check(
-        not handlers.can_publish(common_action, "Cliente", False, False),
-        "a viewer may not publish a COMMON node",
-    )
-    check(
-        not handlers.can_publish(foreign, username, False, True),
+        not handlers.can_publish(foreign, username, True),
         "another peer's node is not publishable, not even by the Host",
     )
-    # The bl_check_common types (Collection, Scene, World) are the leak that
-    # mattered: they passed for any peer, so a viewer committed and pushed
-    # Collections, the Host applied them and tore objects down.
     check(
-        handlers.can_publish(foreign, username, True, True),
-        "bl_check_common types are publishable by the Host",
-    )
-    check(
-        not handlers.can_publish(foreign, "Cliente", True, False),
-        "bl_check_common types are not publishable by a viewer",
-    )
-    check(
-        not handlers.can_publish(None, username, True, True),
+        not handlers.can_publish(None, username, True),
         "a missing node is never publishable",
     )
 
@@ -1163,7 +1139,7 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
     """Phase 1 / AC-F1-1..6: explicit publish routes are Host-only.
 
     The buttons are not hidden or greyed out. On a Client they must warn and
-    cancel before any porcelain call, and the rights dialog must not open.
+    cancel before any porcelain call.
     """
     section("Host-only explicit publish guards (AC-F1-1..6)")
 
@@ -1172,7 +1148,6 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
 
     from multi_user import handlers, operators, shared_data, ui
 
-    common = handlers.RP_COMMON
     username = "Host"
     node_uuid = "guarded-uuid"
 
@@ -1234,7 +1209,7 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
         dialog_calls.append(operator)
         return {"RUNNING_MODAL"}
 
-    runtime = types.SimpleNamespace(clients=common)
+    runtime = types.SimpleNamespace()
     window_manager = types.SimpleNamespace(
         session=runtime,
         invoke_props_dialog=invoke_props_dialog,
@@ -1295,11 +1270,9 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
         client_cases = [
             ("commit", operators.SessionCommit, "execute", "target"),
             ("remove", operators.SessionPropertyRemoveOperator, "execute", "property_path"),
-            ("rights invoke", operators.SessionPropertyRightOperator, "invoke", "key"),
-            ("rights execute", operators.SessionPropertyRightOperator, "execute", "key"),
         ]
         for label, op_class, method_name, prop_name in client_cases:
-            properties = {prop_name: node_uuid, "recursive": True}
+            properties = {prop_name: node_uuid}
             caller, reports = make_caller(**properties)
             method = getattr(op_class, method_name)
             if method_name == "invoke":
@@ -1319,11 +1292,6 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
             fake_porcelain.calls == [],
             "AC-F1-2: Client explicit routes emit zero porcelain calls",
         )
-        check(
-            dialog_calls == [],
-            "AC-F1-2: Client rights dialog does not open",
-        )
-
         # AC-F1-3: Host routes keep the same outgoing calls.
         host_flag["value"] = True
 
@@ -1347,39 +1315,10 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
             "AC-F1-3: Host remove still calls porcelain.rm",
         )
 
-        dialog_calls.clear()
-        caller, _ = make_caller(key=node_uuid, recursive=True)
-        result = operators.SessionPropertyRightOperator.invoke(caller, context, None)
-        check(
-            result == {"RUNNING_MODAL"} and len(dialog_calls) == 1,
-            "AC-F1-3: Host rights invoke still opens the dialog",
-        )
-
-        runtime.clients = common
-        fake_porcelain.calls.clear()
-        caller, _ = make_caller(key=node_uuid, recursive=True)
-        result = operators.SessionPropertyRightOperator.execute(caller, context)
-        check(
-            result == {"FINISHED"} and fake_porcelain.calls == [("unlock", node_uuid)],
-            "AC-F1-3: Host rights execute still unlocks for COMMON",
-        )
-
-        runtime.clients = "Cliente"
-        fake_porcelain.calls.clear()
-        caller, _ = make_caller(key=node_uuid, recursive=True)
-        result = operators.SessionPropertyRightOperator.execute(caller, context)
-        check(
-            result == {"FINISHED"}
-            and fake_porcelain.calls == [("lock", node_uuid, "Cliente")],
-            "AC-F1-3: Host rights execute still locks for a named client",
-        )
-        runtime.clients = common
-
         # AC-F1-4: no poll gating was introduced.
         for op_class in (
             operators.SessionCommit,
             operators.SessionPropertyRemoveOperator,
-            operators.SessionPropertyRightOperator,
         ):
             check(
                 bool(op_class.poll(context)) is True,
@@ -1848,7 +1787,7 @@ def main():
         test_action_delta_detects_moved_keyframe(bpy, multi_user)
         test_action_delta_chain_roundtrip(bpy, multi_user)
         test_action_delta_roundtrip_move_and_delete(bpy, multi_user)
-        test_can_publish_common_nodes(multi_user)
+        test_can_publish_owner_only(multi_user)
         test_host_publish_guards(bpy, multi_user, live_sync)
         test_action_reload_reuses_slots_and_prunes(bpy, multi_user)
         test_modifier_object_refs_survive_reload(bpy, multi_user)
