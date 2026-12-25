@@ -623,11 +623,6 @@ class SessionProps(bpy.types.PropertyGroup):
         description="Show session status on the viewport",
         default=True,
     )  # type:ignore
-    filter_owned: bpy.props.BoolProperty(
-        name="filter_owned",
-        description='Show only owned datablocks',
-        default=True
-    )  # type:ignore
     filter_name: bpy.props.StringProperty(
         name="filter_name",
         default="",

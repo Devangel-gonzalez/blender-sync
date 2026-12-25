@@ -682,19 +682,11 @@ class SESSION_PT_repository(bpy.types.Panel):
                 text="Pose Live Sync", icon="POSE_HLT")
 
             row = box.row()
-            row.prop(runtime_settings, "filter_owned", text="Only show owned data blocks", icon_only=True, icon="DECORATE_UNLOCKED")
-            row = box.row()
             row.prop(runtime_settings, "filter_name", text="Filter")
             row = box.row()
 
-            # Properties
-            owned_nodes = [
-                k
-                for k, v in session.repository.graph.items()
-                if v.owner == settings.username
-            ]
-
-            filtered_node = owned_nodes if runtime_settings.filter_owned else list(session.repository.graph.keys())
+            # Properties (DD-52: list every node on both peers; filter by name only)
+            filtered_node = list(session.repository.graph.keys())
 
             if runtime_settings.filter_name:
                 filtered_node = [n for n in filtered_node if runtime_settings.filter_name.lower() in session.repository.graph.get(n).data.get('name').lower()]
