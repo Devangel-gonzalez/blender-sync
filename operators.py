@@ -242,7 +242,6 @@ def on_connection_end(reason="none"):
     # Live Sync may never have been registered as a timer (failed connect),
     # so tear it down explicitly to avoid orphan sockets or temp keyframes.
     live_sync.shutdown()
-    shared_data.session.live_sync_nodes.clear()
     # DD-06: cierre limpio ⇒ purga solo de escrituras propias; los subárboles
     # abandonados se reportan (DD-27) y nunca se borran automáticamente.
     # AC-F4-07 v1.2: el par manifiesto+lock vive hasta el cierre del proceso.
@@ -887,45 +886,6 @@ class SessionCommit(bpy.types.Operator):
             return {"CANCELLED"}
 
 
-class SessionToggleLiveSync(bpy.types.Operator):
-    bl_idname = "wm.session_toggle_live_sync"
-    bl_label = "Toggle live sync"
-    bl_description = "Commit and push the target datablock continuously, " + \
-        "every time the dependency graph reports a change to it"
-    bl_options = {"REGISTER"}
-
-    target: bpy.props.StringProperty()
-
-    @classmethod
-    def poll(cls, context):
-        return True
-
-    def execute(self, context):
-        live_sync_nodes = shared_data.session.live_sync_nodes
-
-        if live_sync_nodes.get(self.target, False):
-            live_sync_nodes.pop(self.target, None)
-            logging.info(f"Live Sync: disarmed {self.target}")
-            return {"FINISHED"}
-
-        # D-11: arming promises an immediate push, so it is Host-only.
-        # Disarming above only touches a local dict and stays available.
-        if not _host_may_publish(self, self.target):
-            return {"CANCELLED"}
-
-        # Arm the node, but only once the immediate push it promises succeeds.
-        try:
-            porcelain.commit(session.repository, self.target)
-            porcelain.push(session.repository, 'origin', self.target, force=True)
-        except Exception as e:
-            self.report({'ERROR'}, repr(e))
-            return {"CANCELLED"}
-
-        live_sync_nodes[self.target] = True
-        logging.info(f"Live Sync: armed {self.target}")
-        return {"FINISHED"}
-
-
 class SessionClearCache(bpy.types.Operator):
     "Clear local session cache"
     bl_idname = "wm.session_cache_clear"
@@ -1391,7 +1351,6 @@ classes = (
     SessionPropertyRightOperator,
     SessionApply,
     SessionCommit,
-    SessionToggleLiveSync,
     SessionKickOperator,
     SessionInitOperator,
     SessionClearCache,

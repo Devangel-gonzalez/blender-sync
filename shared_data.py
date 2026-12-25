@@ -30,9 +30,6 @@ class SessionData():
         self.remote = None  # The active remote
         self.server = None
         self.applied_updates = []
-        # Nodes with constant commit/push enabled, keyed by uuid.
-        # Only meaningful while the global live sync toggle is on.
-        self.live_sync_nodes = {}
 
     @property
     def state(self):
@@ -46,7 +43,6 @@ class SessionData():
         self.repository = None
         self.server = None
         self.applied_updates = []
-        self.live_sync_nodes = {}
 
 
 session = SessionData()

@@ -265,7 +265,6 @@ def on_scene_update(scene):
                                check_common, host_peer):
                     logging.debug(f"Evaluate {update.id.name}")
                     
-                    is_live = shared_data.session.live_sync_nodes.get(node.uuid, False)
 
                     # ==========================================
                     # FILTRO SELECTIVO POR TIPO DE DATABLOCK
@@ -325,18 +324,9 @@ def on_scene_update(scene):
                                 logging.error(e)
                             continue
 
-                        if not is_action:
-                            # Para otros tipos, usar el filtro original
-                            if is_live and live_sync.pose_stream_active():
-                                continue
                     # ==========================================
 
-                    if is_live and live_sync.pose_stream_active():
-                        continue
-
-                    # El filtro de pose_stream_active() ya está al inicio del handler
-                    # No necesitamos verificarlo de nuevo aquí
-                    if is_live or node.state == UP:
+                    if node.state == UP:
                         try:
                             state_before = node.state
                             porcelain.commit(session.repository, node.uuid)
@@ -348,8 +338,6 @@ def on_scene_update(scene):
                                     f"(state {state_before} -> {node.state})")
                             porcelain.push(session.repository,
                                            'origin', node.uuid)
-                            if is_live:
-                                push_animation_dependencies(node)
                         except ReferenceError:
                             logging.debug(f"Reference error {node.uuid}")
                         except ContextError as e:

@@ -160,13 +160,13 @@ def test_registration(bpy, multi_user):
 
     session_rna = bpy.types.WindowManager.bl_rna.properties["session"]
     props = session_rna.fixed_type.bl_rna.properties
-    check("global_live_sync" in props, "global_live_sync property registered")
+    check("global_live_sync" not in props, "DD-50: global_live_sync property removed")
     check("pose_live_sync" in props, "pose_live_sync property registered")
     check("clients" in props, "clients property still registered (not clobbered)")
 
     check(
-        hasattr(bpy.ops.wm, "session_toggle_live_sync"),
-        "wm.session_toggle_live_sync operator registered",
+        not hasattr(bpy.ops.wm, "session_toggle_live_sync"),
+        "DD-50: wm.session_toggle_live_sync operator removed",
     )
     check(
         hasattr(bpy.ops.wm, "session_datablock_commit"),
@@ -174,16 +174,16 @@ def test_registration(bpy, multi_user):
     )
 
     session_props = bpy.data.window_managers[0].session
-    check(session_props.global_live_sync is False, "global_live_sync defaults to off")
+    check(not hasattr(session_props, "global_live_sync"), "DD-50: global_live_sync attribute absent")
     check(session_props.pose_live_sync is True, "pose_live_sync defaults to on")
 
     check(
-        hasattr(multi_user.shared_data.session, "live_sync_nodes"),
-        "shared_data.session.live_sync_nodes exists",
+        not hasattr(multi_user.shared_data.session, "live_sync_nodes"),
+        "DD-50: shared_data.session.live_sync_nodes removed",
     )
     check(
-        isinstance(multi_user.shared_data.session.live_sync_nodes, dict),
-        "live_sync_nodes is a dict",
+        hasattr(multi_user.shared_data.session, "applied_updates"),
+        "DD-50: session state intact (applied_updates preserved)",
     )
     check(hasattr(multi_user.timers, "LiveSyncTimer"), "LiveSyncTimer defined")
 
@@ -608,10 +608,9 @@ class _OpProxy:
     pass
 
 
-def _drawn_commit_operator(bpy, ui, is_host, global_live_sync):
+def _drawn_commit_operator(bpy, ui, is_host):
     runtime = bpy.context.window_manager.session
     runtime.is_host = is_host
-    runtime.global_live_sync = global_live_sync
 
     layout = _RecordingLayout()
     ui.draw_commit_control(layout, _FakeItem("some-uuid"), icon="IPO_CONSTANT")
@@ -619,12 +618,11 @@ def _drawn_commit_operator(bpy, ui, is_host, global_live_sync):
 
 
 def test_toggle_draw_rules(bpy, multi_user, live_sync):
-    """The master toggle alone decides whether datablock buttons arm."""
-    section("Live Sync toggles follow the master toggle")
+    """DD-50: F1 removed; the commit control is always the one-shot button."""
+    section("Commit control is one-shot after F1 removal (DD-50)")
 
     runtime = bpy.context.window_manager.session
     original_is_host = runtime.is_host
-    original_global = runtime.global_live_sync
 
     from multi_user import ui
 
@@ -673,48 +671,30 @@ def test_toggle_draw_rules(bpy, multi_user, live_sync):
             streamer.state = real_state
             streamer.transform_active = real_transform
 
-        op_class = multi_user.operators.SessionToggleLiveSync
-
-        # README 4.8: arming is offered to any peer, Host or viewer alike. What
-        # actually limits a push is ownership, enforced in on_scene_update.
-        runtime.global_live_sync = False
+        # DD-50: the toggle operator and the master setting are gone; the
+        # commit control is the one-shot button for Host and viewer alike.
         check(
-            bool(op_class.poll(bpy.context)) is True,
-            "toggle operator stays pollable with the master toggle off",
+            not hasattr(multi_user.operators, "SessionToggleLiveSync"),
+            "DD-50: SessionToggleLiveSync operator class removed",
         )
-        runtime.global_live_sync = True
         check(
-            bool(op_class.poll(bpy.context)) is True,
-            "toggle operator stays pollable with the master toggle on",
+            not hasattr(runtime, "global_live_sync"),
+            "DD-50: global_live_sync setting removed",
         )
-
-        # README 4.8: the master toggle alone picks toggle vs vanilla button,
-        # whatever this peer's role in the session.
         for is_host in (True, False):
             role = "Host" if is_host else "viewer"
 
-            idname, kwargs = _drawn_commit_operator(bpy, ui, is_host, True)
-            check(
-                idname == "wm.session_toggle_live_sync",
-                f"{role} with Live Sync on draws the armed toggle",
-            )
-            check(
-                "depress" in kwargs,
-                f"{role} armed toggle carries a depress state",
-            )
-
-            idname, kwargs = _drawn_commit_operator(bpy, ui, is_host, False)
+            idname, kwargs = _drawn_commit_operator(bpy, ui, is_host)
             check(
                 idname == "wm.session_datablock_commit",
-                f"{role} with Live Sync off draws the vanilla commit button",
+                f"{role} draws the one-shot commit button (DD-50)",
             )
             check(
                 "depress" not in kwargs,
-                f"{role} vanilla button is not a toggle",
+                f"{role} commit button is not a toggle (DD-50)",
             )
     finally:
         runtime.is_host = original_is_host
-        runtime.global_live_sync = original_global
 
 
 class _FakeNode:
@@ -1232,8 +1212,6 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
     repository = GuardRepository(GuardGraph({node_uuid: node}), username)
     fake_session = types.SimpleNamespace(repository=repository)
     fake_porcelain = RecordingPorcelain()
-    live_nodes = {}
-    fake_shared_session = types.SimpleNamespace(live_sync_nodes=live_nodes)
 
     host_flag = {"value": True}
 
@@ -1268,7 +1246,6 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
         patch(operators, "session", fake_session)
         patch(operators, "porcelain", fake_porcelain)
         patch(live_sync, "is_host", fake_is_host)
-        patch(shared_data, "session", fake_shared_session)
 
         # AC-F1-1: the helper wraps can_publish and warns on denial.
         host_flag["value"] = True
@@ -1304,14 +1281,12 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
         host_flag["value"] = False
         fake_porcelain.calls.clear()
         dialog_calls.clear()
-        live_nodes.clear()
 
         client_cases = [
             ("commit", operators.SessionCommit, "execute", "target"),
             ("remove", operators.SessionPropertyRemoveOperator, "execute", "property_path"),
             ("rights invoke", operators.SessionPropertyRightOperator, "invoke", "key"),
             ("rights execute", operators.SessionPropertyRightOperator, "execute", "key"),
-            ("toggle arm", operators.SessionToggleLiveSync, "execute", "target"),
         ]
         for label, op_class, method_name, prop_name in client_cases:
             properties = {prop_name: node_uuid, "recursive": True}
@@ -1390,80 +1365,36 @@ def test_host_publish_guards(bpy, multi_user, live_sync):
         )
         runtime.clients = common
 
-        live_nodes.clear()
-        fake_porcelain.calls.clear()
-        caller, _ = make_caller(target=node_uuid)
-        result = operators.SessionToggleLiveSync.execute(caller, context)
-        check(
-            result == {"FINISHED"},
-            "AC-F1-3: Host toggle arm still finishes",
-        )
-        check(
-            fake_porcelain.calls == [
-                ("commit", node_uuid),
-                ("push", node_uuid, True),
-            ],
-            "AC-F1-3: Host toggle arm still commits and force-pushes",
-        )
-        check(
-            live_nodes.get(node_uuid) is True,
-            "AC-F1-3: Host toggle arm still marks the node armed",
-        )
-
         # AC-F1-4: no poll gating was introduced.
         for op_class in (
             operators.SessionCommit,
             operators.SessionPropertyRemoveOperator,
             operators.SessionPropertyRightOperator,
-            operators.SessionToggleLiveSync,
         ):
             check(
                 bool(op_class.poll(context)) is True,
                 f"AC-F1-4: {op_class.__name__}.poll stays True",
             )
 
-        # AC-F1-6: a Client can still disarm a locally armed toggle.
-        host_flag["value"] = False
-        live_nodes[node_uuid] = True
-        fake_porcelain.calls.clear()
-        caller, reports = make_caller(target=node_uuid)
-        result = operators.SessionToggleLiveSync.execute(caller, context)
-        check(
-            result == {"FINISHED"},
-            "AC-F1-6: Client can disarm an armed toggle",
-        )
-        check(
-            node_uuid not in live_nodes,
-            "AC-F1-6: disarming removes the local armed marker",
-        )
-        check(
-            fake_porcelain.calls == [] and reports == [],
-            "AC-F1-6: Client disarming publishes nothing and warns nothing",
-        )
-
-    # AC-F1-5: the panel draws the same operator for Host and Client.
+    # DD-50 / AC-F1-5: the panel draws the one-shot commit operator for both
+    # Host and Client (F1 removed; no toggle remains).
     runtime_settings = bpy.context.window_manager.session
     original_is_host = runtime_settings.is_host
-    original_global = runtime_settings.global_live_sync
     try:
         drawn = {}
         for is_host in (True, False):
-            for global_live_sync in (True, False):
-                idname, _ = _drawn_commit_operator(
-                    bpy, ui, is_host, global_live_sync
-                )
-                drawn[(is_host, global_live_sync)] = idname
+            idname, _ = _drawn_commit_operator(bpy, ui, is_host)
+            drawn[is_host] = idname
         check(
-            drawn[(True, True)] == drawn[(False, True)],
-            "AC-F1-5: Live Sync on draws the same operator for Host and Client",
+            drawn[True] == drawn[False] == "wm.session_datablock_commit",
+            "DD-50: Host and Client both draw the one-shot commit button",
         )
         check(
-            drawn[(True, False)] == drawn[(False, False)],
-            "AC-F1-5: Live Sync off draws the same operator for Host and Client",
+            not hasattr(runtime_settings, "global_live_sync"),
+            "DD-50: global_live_sync setting removed",
         )
     finally:
         runtime_settings.is_host = original_is_host
-        runtime_settings.global_live_sync = original_global
 
 
 def test_multi_turn_rotation_is_preserved(bpy, live_sync):

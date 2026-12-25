@@ -574,12 +574,6 @@ class SessionUser(bpy.types.PropertyGroup):
     )  # type:ignore
 
 
-def on_global_live_sync_update(self, context):
-    """Turning the master toggle off disarms every per-datablock toggle."""
-    if not self.global_live_sync:
-        shared_data.session.live_sync_nodes.clear()
-
-
 class SessionProps(bpy.types.PropertyGroup):
     session_mode: bpy.props.EnumProperty(
         name='session_mode',
@@ -593,13 +587,6 @@ class SessionProps(bpy.types.PropertyGroup):
         name="clients",
         description="client enum",
         items=client_list_callback
-    )  # type:ignore
-    global_live_sync: bpy.props.BoolProperty(
-        name="Live Sync",
-        description="Turn the per-datablock commit/push buttons into toggles "
-                    "that push continuously on every detected change",
-        default=False,
-        update=on_global_live_sync_update,
     )  # type:ignore
     pose_live_sync: bpy.props.BoolProperty(
         name="Pose Live Sync",

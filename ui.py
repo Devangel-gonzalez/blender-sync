@@ -528,24 +528,14 @@ class SESSION_UL_users(bpy.types.UIList):
 
 
 def draw_commit_control(layout, item, icon=None, icon_value=None):
-    """Draw a datablock's commit control.
-
-    With the global Live Sync toggle on this is a stateful toggle that keeps
-    pushing the datablock on every detected change; with it off it is the
-    vanilla one-shot commit/push button.
-    """
-    runtime_settings = bpy.context.window_manager.session
+    """Draw a datablock's one-shot commit/push button (DD-50: F1 removed)."""
     kwargs = {"text": ""}
     if icon_value is not None:
         kwargs["icon_value"] = icon_value
     else:
         kwargs["icon"] = icon
 
-    if runtime_settings.global_live_sync:
-        kwargs["depress"] = shared_data.session.live_sync_nodes.get(item.uuid, False)
-        op = layout.operator("wm.session_toggle_live_sync", **kwargs)
-    else:
-        op = layout.operator("wm.session_datablock_commit", **kwargs)
+    op = layout.operator("wm.session_datablock_commit", **kwargs)
 
     op.target = item.uuid
     return op
@@ -694,28 +684,11 @@ class SESSION_PT_repository(bpy.types.Panel):
 
             box = layout.box()
 
-            # Live Sync master controls
+            # Pose Live Sync (F2): stream in-progress Pose Mode transforms.
             live_row = box.row(align=True)
             live_row.prop(
-                runtime_settings, "global_live_sync",
-                text="Live Sync", toggle=True, icon="UV_SYNC_SELECT")
-            live_row.prop(
                 runtime_settings, "pose_live_sync",
-                text="", icon_only=True, icon="POSE_HLT")
-
-            armed_count = len(shared_data.session.live_sync_nodes)
-            if runtime_settings.global_live_sync:
-                hint = box.row()
-                hint.label(
-                    text=f"{armed_count} datablock(s) pushing continuously",
-                    icon="INFO")
-            elif armed_count:
-                # Stale arms from a previous toggle: surface them, don't hide them.
-                hint = box.row()
-                hint.alert = True
-                hint.label(
-                    text=f"{armed_count} armed but Live Sync is off",
-                    icon="ERROR")
+                text="Pose Live Sync", icon="POSE_HLT")
 
             row = box.row()
             row.prop(runtime_settings, "filter_owned", text="Only show owned data blocks", icon_only=True, icon="DECORATE_UNLOCKED")
