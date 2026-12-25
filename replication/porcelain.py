@@ -208,7 +208,6 @@ def remote_add(
     address: str,
     port: int,
     server_password: str = None,
-    admin_password: str = None,
     realtime: bool = False,
 ):
     """Add a new distant server remote to the repository
@@ -232,7 +231,6 @@ def remote_add(
             address=address,
             port=port,
             server_password=server_password,
-            admin_password=admin_password,
             realtime=realtime,
         )
         if not rt_remotes:
@@ -377,7 +375,7 @@ def kick(repository: Repository, username: str):
     if username == repository.username:
         logging.error("You can't kick ypurself")
         return
-    if repository.remote.is_admin():
+    if repository.remote.is_host():
         kick_cmd = Kick(owner=repository.username, data={"user": username})
         repository.push(repository.remote.command, kick_cmd)
     else:

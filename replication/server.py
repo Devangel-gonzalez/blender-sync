@@ -107,13 +107,11 @@ class ServerNetService(threading.Thread):
         self,
         port=5560,
         server_password=None,
-        admin_password="admin",
         attached=False,
         timeout=CONNECTION_TIMEOUT,
         host_lease=None,
     ):
         self._server_password = server_password
-        self._admin_password = admin_password
         self._host_lease = host_lease
         self._port = port
         self._attached = attached
@@ -213,7 +211,7 @@ class ServerNetService(threading.Thread):
         )
 
     def _login_client(
-        self, auth_type, uid, id, server_password, admin_password, version,
+        self, auth_type, uid, id, server_password, version,
         host_lease=None,
     ):
         """Register a client on the server
@@ -228,9 +226,6 @@ class ServerNetService(threading.Thread):
             if id == cli["id"]:
                 logging.debug("client logged in")
                 return "FAILED: client already logged in"
-
-        if auth_type == "ADMIN" and admin_password != self._admin_password:
-            return "FAILED: wrong admin password"
 
         if str(server_password) != self._server_password:
             return "FAILED: wrong server password"
@@ -259,7 +254,6 @@ class ServerNetService(threading.Thread):
 
         self.clients[uid] = {
             "id": id,
-            "admin": auth_type == "ADMIN",
             "authoritative": authoritative,
             "latency": 999,
             # Not STATE_LOBBY yet - ServerData excludes STATE_DATA_PENDING
@@ -498,7 +492,6 @@ class ServerNetService(threading.Thread):
                     auth_origin = command.sender
                     auth_id = command.data.get("AUTH_ID")
                     auth_s_pass = command.data.get("S_PWD", None)
-                    auth_a_pass = command.data.get("A_PWD", None)
                     client_version = command.data.get("VERSION")
 
                     auth_status = self._login_client(
@@ -506,7 +499,6 @@ class ServerNetService(threading.Thread):
                         auth_origin,
                         auth_id,
                         auth_s_pass,
-                        auth_a_pass,
                         client_version,
                         host_lease=command.data.get("HOST_LEASE"),
                     )
@@ -853,7 +845,6 @@ class ServerShell(cmd.Cmd):
         port=5555,
         timeout=CONNECTION_TIMEOUT,
         server_password=None,
-        admin_password=None,
         attached=False,
         host_lease=None,
     ):
@@ -864,7 +855,6 @@ class ServerShell(cmd.Cmd):
         self._net.listen(
             port=port,
             server_password=server_password,
-            admin_password=admin_password,
             attached=attached,
             timeout=timeout,
             host_lease=host_lease,
@@ -874,7 +864,7 @@ class ServerShell(cmd.Cmd):
         """Print online users"""
         print(f"{len(self._net.clients)} user online")
         for cli_id, cli_data in self._net.clients.items():
-            role = "admin" if cli_data["admin"] else ""
+            role = "host" if cli_data.get("authoritative") else ""
             print(f"{cli_data['id']}({role}) - {cli_data['latency']} ms")
 
     def do_kick(self, args):
@@ -903,9 +893,6 @@ def cli():
         "--timeout",
         default=CONNECTION_TIMEOUT,
         help="connection timeout in millisecond",
-    )
-    parser.add_argument(
-        "-apwd", "--admin-password", default="admin", help="session admin password"
     )
     parser.add_argument(
         "-spwd", "--server-password", default=None, help="session server password"
@@ -941,7 +928,6 @@ def cli():
         port=int(args.port),
         timeout=int(args.timeout),
         server_password=str(args.server_password),
-        admin_password=str(args.admin_password),
         attached=bool(args.attached),
         host_lease=args.host_lease,
     )

@@ -346,21 +346,19 @@ def _mk_service(host_lease="test-lease"):
     svc = ServerNetService()
     svc._host_lease = host_lease
     svc._server_password = "None"  # cli() passes str(None)
-    svc._admin_password = "admin"
     svc._state = STATE_WAITING
     svc._command = _FakeRouter()
     return svc
 
 
-def _login(svc, uid, name, lease=None, admin=False):
+def _login(svc, uid, name, lease=None):
     from replication import __version__
 
     return svc._login_client(
-        "ADMIN" if admin else "CLIENT",
+        "CLIENT",
         uid,
         name,
         None,
-        "admin" if admin else None,
         __version__,
         host_lease=lease,
     )
@@ -380,8 +378,8 @@ def test_host_lease():
     check(svc.clients[b"v1"]["authoritative"] is False, "viewer sin lease NO es autoritativo")
     check(_login(svc, b"v2", "Viewer2", lease="wrong-lease") == "LOBBY", "lease incorrecto autentica como viewer")
     check(svc.clients[b"v2"]["authoritative"] is False, "lease incorrecto NO gana autoridad")
-    check(_login(svc, b"adm", "Admin", admin=True) == "LOBBY", "ADMIN sin lease autentica")
-    check(svc.clients[b"adm"]["authoritative"] is False, "AC-F1B-14: ADMIN sin lease NO es Host")
+    check(_login(svc, b"adm", "Admin") == "LOBBY", "peer sin lease autentica como viewer")
+    check(svc.clients[b"adm"]["authoritative"] is False, "AC-F1B-14: sin lease NO es Host (autoridad solo por lease)")
     check(_login(svc, b"host2", "Host2", lease="secret-lease") == "LOBBY", "segundo peer con lease autentica")
     check(svc.clients[b"host2"]["authoritative"] is False, "lease ya consumado: sin rebind")
 
@@ -395,8 +393,8 @@ def test_host_lease():
 
     # Server without a lease (standalone CLI): nobody is authoritative.
     svc2 = _mk_service(host_lease=None)
-    _login(svc2, b"adm", "Admin", admin=True)
-    check(svc2.clients[b"adm"]["authoritative"] is False, "servidor sin lease: ADMIN sigue viewer")
+    _login(svc2, b"adm", "Admin")
+    check(svc2.clients[b"adm"]["authoritative"] is False, "servidor sin lease: viewer sigue viewer")
     check(svc2._authoritative_identity is None, "servidor sin lease: grafo read-only")
 
 

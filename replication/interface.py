@@ -94,7 +94,6 @@ class Session(object):
         remote: str = "origin",
         timeout=1000,
         server_password=None,
-        admin_password=None,
         subprocess_python_args=[],
         host_lease=None,
     ):
@@ -116,12 +115,11 @@ class Session(object):
         self._connection_timeout = timeout
         self._state = CONNECTING
 
-        auth_type = "ADMIN" if admin_password else "CLIENT"
+        auth_type = "CLIENT"
         auth_data = {
             "AUTH_TYPE": auth_type,
             "AUTH_ID": self._id,
             "S_PWD": server_password,
-            "A_PWD": admin_password,
             "VERSION": __version__,
         }
         # D-53: only Session.host() knows the lease; plain connect() never
@@ -156,7 +154,6 @@ class Session(object):
         remote="origin",
         timeout=5000,
         server_password=None,
-        admin_password=None,
         cache_directory="",
         server_log_level="INFO",
         subprocess_python_args=[],
@@ -175,6 +172,9 @@ class Session(object):
         # password. Passed privately to the attached server subprocess and
         # to our own connect(); never stored in the scene or in metadata.
         host_lease = secrets.token_urlsafe(32)
+        # DD-49: this peer hosts the session; mark its remote authoritative
+        # (kick gate). Authority itself is bound by the lease, not a password.
+        active_remote.authoritative = True
         # Create a server and serve
         self._server = subprocess.Popen(
             [
@@ -187,8 +187,6 @@ class Session(object):
                 str(timeout),
                 "-spwd",
                 str(server_password),
-                "-apwd",
-                str(admin_password),
                 "--attached",
                 "--log-level",
                 server_log_level,
@@ -203,7 +201,6 @@ class Session(object):
             repository=repository,
             remote=remote,
             timeout=timeout,
-            admin_password=admin_password,
             server_password=server_password,
             host_lease=host_lease,
         )

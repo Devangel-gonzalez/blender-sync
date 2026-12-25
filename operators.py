@@ -356,7 +356,6 @@ class SessionJoinOperator(bpy.types.Operator):
         settings = utils.get_preferences()
         users = bpy.data.window_managers['WinMan'].online_users
         active_server = get_active_server_preset(context)
-        admin_pass = active_server.admin_password if active_server.use_admin_password else None
         server_pass = active_server.server_password if active_server.use_server_password else ''
 
         users.clear()
@@ -383,8 +382,7 @@ class SessionJoinOperator(bpy.types.Operator):
         repo.publication_policy = PublicationPolicy("client")
 
         # Join a session
-        if not active_server.use_admin_password:
-            utils.clean_scene()
+        utils.clean_scene()
 
         try:
             porcelain.remote_add(
@@ -392,13 +390,11 @@ class SessionJoinOperator(bpy.types.Operator):
                 'origin',
                 active_server.ip,
                 active_server.port,
-                server_password=server_pass,
-                admin_password=admin_pass)
+                server_password=server_pass)
             session.connect(
                 repository=repo,
                 timeout=settings.connection_timeout,
                 server_password=server_pass,
-                admin_password=admin_pass,
                 subprocess_python_args=bpy.app.python_args,
             )
         except Exception as e:
@@ -425,7 +421,6 @@ class SessionHostOperator(bpy.types.Operator):
 
         settings = utils.get_preferences()
         users = bpy.data.window_managers['WinMan'].online_users
-        admin_pass = settings.host_admin_password if settings.host_use_admin_password else None
         server_pass = settings.host_server_password if settings.host_use_server_password else ''
 
         users.clear()
@@ -466,14 +461,12 @@ class SessionHostOperator(bpy.types.Operator):
                 'origin',
                 '127.0.0.1',
                 settings.host_port,
-                server_password=server_pass,
-                admin_password=admin_pass)
+                server_password=server_pass)
             session.host(
                 repository=repo,
                 remote='origin',
                 timeout=settings.connection_timeout,
                 server_password=server_pass,
-                admin_password=admin_pass,
                 cache_directory=settings.cache_directory,
                 server_log_level=logging.getLevelName(
                     logging.getLogger().level),
@@ -1197,10 +1190,6 @@ class SessionPresetServerAdd(bpy.types.Operator):
     server_password: bpy.props.StringProperty(
         default="", subtype="PASSWORD"
     )  # type:ignore
-    use_admin_password: bpy.props.BoolProperty(default=False)  # type:ignore
-    admin_password: bpy.props.StringProperty(
-        default="", subtype="PASSWORD"
-    )  # type:ignore
 
     @classmethod
     def poll(cls, context):
@@ -1212,8 +1201,6 @@ class SessionPresetServerAdd(bpy.types.Operator):
         self.port = 5555
         self.use_server_password = False
         self.server_password = ""
-        self.use_admin_password = False
-        self.admin_password = ""
 
         assert context
         return context.window_manager.invoke_props_dialog(self)
@@ -1232,12 +1219,6 @@ class SessionPresetServerAdd(bpy.types.Operator):
         col = row.column()
         col.enabled = True if self.use_server_password else False
         col.prop(self, "server_password", text="")
-        row = layout.row()
-        col = row.column()
-        col.prop(self, "use_admin_password", text="Admin password:")
-        col = row.column()
-        col.enabled = True if self.use_admin_password else False
-        col.prop(self, "admin_password", text="")
 
     def execute(self, context):
         assert context
@@ -1252,8 +1233,6 @@ class SessionPresetServerAdd(bpy.types.Operator):
         new_server.port = self.port
         new_server.use_server_password = self.use_server_password
         new_server.server_password = self.server_password
-        new_server.use_admin_password = self.use_admin_password
-        new_server.admin_password = self.admin_password
 
         refresh_sidebar_view()
 
@@ -1298,12 +1277,6 @@ class SessionPresetServerEdit(bpy.types.Operator): # TODO : use preset, not sett
         col = row.column()
         col.enabled = True if settings_active_server.use_server_password else False
         col.prop(settings_active_server, "server_password", text="")
-        row = layout.row()
-        col = row.column()
-        col.prop(settings_active_server, "use_admin_password", text="Admin password:")
-        col = row.column()
-        col.enabled = True if settings_active_server.use_admin_password else False
-        col.prop(settings_active_server, "admin_password", text="")
 
     def execute(self, context):
         assert context

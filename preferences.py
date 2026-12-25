@@ -40,8 +40,6 @@ DEFAULT_PRESETS = {
         "server_name": "localhost",
         "ip": "localhost",
         "port": 5555,
-        "use_admin_password": True,
-        "admin_password": "admin",
         "server_password": "",
     },
 }
@@ -122,8 +120,6 @@ class ServerPreset(bpy.types.PropertyGroup):
     port: bpy.props.IntProperty(default=5555)  # type:ignore
     use_server_password: bpy.props.BoolProperty(default=False)  # type:ignore
     server_password: bpy.props.StringProperty(default="", subtype = "PASSWORD")  # type:ignore
-    use_admin_password: bpy.props.BoolProperty(default=False)  # type:ignore
-    admin_password: bpy.props.StringProperty(default="", subtype = "PASSWORD")  # type:ignore
     is_online: bpy.props.BoolProperty(default=False)  # type:ignore
     is_private: bpy.props.BoolProperty(default=False)  # type:ignore
 
@@ -212,17 +208,6 @@ class SessionPrefs(bpy.types.AddonPreferences):
         name="server_password",
         description='Session password',
         subtype='PASSWORD'
-    )  # type:ignore
-    host_use_admin_password: bpy.props.BoolProperty(
-        name="use_admin_password",
-        description='Use admin password',
-        default=True
-    )  # type:ignore
-    host_admin_password: bpy.props.StringProperty(
-        name="admin_password",
-        description='Admin password',
-        subtype='PASSWORD',
-        default='admin'
     )  # type:ignore
     # Other
     is_first_launch: bpy.props.BoolProperty(
@@ -458,12 +443,6 @@ class SessionPrefs(bpy.types.AddonPreferences):
                 col = row.column()
                 col.enabled = True if self.host_use_server_password else False
                 col.prop(self, "host_server_password", text="")
-                row = box.row()
-                col = row.column()
-                col.prop(self, "host_use_admin_password", text="Admin password:")
-                col = row.column()
-                col.enabled = True if self.host_use_admin_password else False
-                col.prop(self, "host_admin_password", text="")
 
             # NETWORKING
             box = grid.box()
@@ -559,8 +538,6 @@ class SessionPrefs(bpy.types.AddonPreferences):
             new_server.port = preset_data.get("port")
             new_server.use_server_password = preset_data.get("use_server_password", False)
             new_server.server_password = preset_data.get("server_password", None)
-            new_server.use_admin_password = preset_data.get("use_admin_password", False)
-            new_server.admin_password = preset_data.get("admin_password", None)
 
 
 def client_list_callback(scene, context):
@@ -669,11 +646,6 @@ class SessionProps(bpy.types.PropertyGroup):
         name="filter_name",
         default="",
         description='Node name filter',
-    )  # type:ignore
-    admin: bpy.props.BoolProperty(
-        name="admin",
-        description='Connect as admin',
-        default=False
     )  # type:ignore
     user_snap_running: bpy.props.BoolProperty(
         default=False

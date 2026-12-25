@@ -234,7 +234,7 @@ class SESSION_PT_settings(bpy.types.Panel):
                         usr = session.online_users.get(settings.username)
                         row = layout.row()
                         info_msg = "Waiting for the session to start."
-                        if usr and usr['admin']:
+                        if usr and usr['authoritative']:
                             info_msg = "Init the session to start."
                             info_box = layout.row()
                             info_box.label(text=info_msg, icon='INFO')
@@ -294,12 +294,6 @@ class SESSION_PT_host_settings(bpy.types.Panel):
         host_selection_col = host_selection_row.column()
         host_selection_col.enabled = True if settings.host_use_server_password else False
         host_selection_col.prop(settings, "host_server_password", text="")
-        host_selection_row = host_selection.row()
-        host_selection_col = host_selection_row.column()
-        host_selection_col.prop(settings, "host_use_admin_password", text="Admin password:")
-        host_selection_col = host_selection_row.column()
-        host_selection_col.enabled = True if settings.host_use_admin_password else False
-        host_selection_col.prop(settings, "host_admin_password", text="")
 
         host_selection = layout.column()
         host_selection.operator("wm.session_host", text="Host")
@@ -481,7 +475,7 @@ class SESSION_PT_user(bpy.types.Panel):
                     text="",
                     icon='TIME').target_client = active_user.username
 
-            if session.online_users[settings.username]['admin']:
+            if session.online_users[settings.username]['authoritative']:
                 user_operations.operator(
                     "wm.session_user_kick",
                     text="",
@@ -509,7 +503,7 @@ class SESSION_UL_users(bpy.types.UIList):
                     mode_icon = get_mode_icon(mode_current)
                     user_color = metadata.get("color", [1.0, 1.0, 1.0, 1.0])
                     item.color = user_color
-                if user['admin']:
+                if user['authoritative']:
                     status_icon = 'FAKE_USER_ON'
         row = layout.split(factor=0.35, align=True)
         entry = row.row(align=True)

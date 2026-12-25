@@ -134,7 +134,6 @@ class Remote:
         address="127.0.0.1",
         port=5555,
         server_password=None,
-        admin_password=None,
         realtime=False,
     ):
         self.name = name
@@ -142,7 +141,7 @@ class Remote:
         self.port = port
         self.realtime = realtime
         self.server_password = server_password
-        self.admin_password = admin_password
+        self.authoritative = False
 
         self.online_users = {}
         self.connection_status = STATE_INITIAL
@@ -164,8 +163,8 @@ class Remote:
         self.poller.register(self.command)
         self.poller.register(self.data)
 
-    def is_admin(self):
-        return self.admin_password is not None
+    def is_host(self):
+        return self.authoritative
 
     def is_private(self):
         return self.server_password is not None
