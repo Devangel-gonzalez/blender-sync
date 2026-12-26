@@ -487,7 +487,11 @@ def load_constraints(
     :type constraints: bpy.types.bpy_prop_collection
     """
     loader = Loader()
-    constraints.clear()
+    # P5-01c (DD-48): PoseBoneConstraints NO expone .clear() (solo new/remove/
+    # move/copy/active, API 5.2); Object.constraints si lo tiene. remove-loop
+    # valido para ambas colecciones => el apply de pose ya no aborta.
+    for existing in list(constraints):
+        constraints.remove(existing)
     for dumped_constraint in dumped_constraints:
         constraint_type = dumped_constraint.get("type")
         new_constraint = constraints.new(constraint_type)
@@ -762,7 +766,9 @@ class BlObject(ReplicatedDatablock):
                 bone_data = data["pose"]["bones"].get(bone)
 
                 if "constraints" in bone_data.keys():
-                    loader.load(target_bone, bone_data["constraints"])
+                    # P5-01b (DD-48): crear+aplicar constraints de pose con el
+                    # helper dedicado (clear/new(type)/Loader), no el generico.
+                    load_constraints(bone_data["constraints"], target_bone.constraints)
 
                 load_pose(target_bone, bone_data)
 
@@ -939,9 +945,11 @@ class BlObject(ReplicatedDatablock):
                 ]
                 bones[bone.name] = dumper.dump(bone)
 
-                dumper.include_filter = []
-                dumper.depth = 3
-                bones[bone.name]["constraints"] = dumper.dump(bone.constraints)
+                # P5-01b (DD-48): constraints de pose como LISTA con el helper
+                # dedicado (igual que los de objeto). El _load_collection
+                # generico no tiene constructor para Constraint y los descartaba
+                # en silencio => los toes no seguian los controls IK/FK.
+                bones[bone.name]["constraints"] = dump_constraints(bone.constraints)
 
             data["pose"] = {"bones": bones}
 
