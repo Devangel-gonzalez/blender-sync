@@ -901,18 +901,40 @@ class BlObject(ReplicatedDatablock):
             for bone in datablock.pose.bones:
                 bones[bone.name] = {}
                 dumper.depth = 1
-                rotation = (
-                    "rotation_quaternion"
-                    if bone.rotation_mode == "QUATERNION"
-                    else "rotation_euler"
-                )
+                if bone.rotation_mode == "QUATERNION":
+                    rotation = "rotation_quaternion"
+                elif bone.rotation_mode == "AXIS_ANGLE":
+                    rotation = "rotation_axis_angle"
+                else:
+                    rotation = "rotation_euler"
                 dumper.include_filter = [
                     "rotation_mode",
                     "location",
                     "scale",
                     "custom_shape",
                     "use_custom_shape_bone_size",
-                    "custom_shape_scale",
+                    "custom_shape_scale_xyz",
+                    # DD-48 (PRE-02) grupo F: bloque IK (pose)
+                    "lock_ik_x",
+                    "lock_ik_y",
+                    "lock_ik_z",
+                    "ik_stretch",
+                    "use_ik_limit_x",
+                    "use_ik_limit_y",
+                    "use_ik_limit_z",
+                    "ik_min_x",
+                    "ik_min_y",
+                    "ik_min_z",
+                    "ik_max_x",
+                    "ik_max_y",
+                    "ik_max_z",
+                    "ik_stiffness_x",
+                    "ik_stiffness_y",
+                    "ik_stiffness_z",
+                    "ik_rotation_weight",
+                    "ik_linear_weight",
+                    "use_ik_rotation_control",
+                    "use_ik_linear_control",
                     rotation,
                 ]
                 bones[bone.name] = dumper.dump(bone)

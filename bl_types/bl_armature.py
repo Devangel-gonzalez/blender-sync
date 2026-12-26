@@ -172,6 +172,15 @@ class BlArmature(ReplicatedDatablock):
             'parent',
             'name',
             'layers',
+            # DD-48 (PRE-02) grupo A: deformacion y herencia (reposo)
+            'use_deform',
+            'inherit_scale',
+            'use_inherit_rotation',
+            'use_local_location',
+            'use_relative_parent',
+            'use_envelope_multiply',
+            'envelope_distance',
+            'envelope_weight',
         ]
         data = dumper.dump(datablock)
 
