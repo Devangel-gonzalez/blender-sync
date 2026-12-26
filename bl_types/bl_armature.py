@@ -181,13 +181,6 @@ class BlArmature(ReplicatedDatablock):
             'use_envelope_multiply',
             'envelope_distance',
             'envelope_weight',
-            # P5-01b (DD-48) grupo B minimo: gaps confirmados por cruce NONDEF
-            # (Host 0.02126/0.0 vs Cliente default 0.1/1.0).
-            'bbone_segments',
-            'bbone_x',
-            'bbone_z',
-            'bbone_easein',
-            'bbone_easeout',
         ]
         data = dumper.dump(datablock)
 
