@@ -487,7 +487,9 @@ def load_constraints(
     :type constraints: bpy.types.bpy_prop_collection
     """
     loader = Loader()
-    constraints.clear()
+    # PoseBoneConstraints no expone .clear(); remove-loop vale para objeto y pose.
+    for existing in list(constraints):
+        constraints.remove(existing)
     for dumped_constraint in dumped_constraints:
         constraint_type = dumped_constraint.get("type")
         new_constraint = constraints.new(constraint_type)
@@ -762,7 +764,9 @@ class BlObject(ReplicatedDatablock):
                 bone_data = data["pose"]["bones"].get(bone)
 
                 if "constraints" in bone_data.keys():
-                    loader.load(target_bone, bone_data["constraints"])
+                    # DD-48 enmienda B: reconstruir la pila (new(type)+Loader.load),
+                    # no loader.load sobre el PoseBone (que no aplicaba nada).
+                    load_constraints(bone_data["constraints"], target_bone.constraints)
 
                 load_pose(target_bone, bone_data)
 
@@ -935,13 +939,16 @@ class BlObject(ReplicatedDatablock):
                     "ik_linear_weight",
                     "use_ik_rotation_control",
                     "use_ik_linear_control",
+                    # DD-48 enmienda B: overrides bbone de pose (ease in/out)
+                    "bbone_easein",
+                    "bbone_easeout",
                     rotation,
                 ]
                 bones[bone.name] = dumper.dump(bone)
 
-                dumper.include_filter = []
-                dumper.depth = 3
-                bones[bone.name]["constraints"] = dumper.dump(bone.constraints)
+                # DD-48 enmienda B: pila completa de constraints de pose (lista con
+                # type + datos), no el dict del Dumper generico (que no se reconstruia).
+                bones[bone.name]["constraints"] = dump_constraints(bone.constraints)
 
             data["pose"] = {"bones": bones}
 

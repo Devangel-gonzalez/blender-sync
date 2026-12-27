@@ -181,6 +181,12 @@ class BlArmature(ReplicatedDatablock):
             'use_envelope_multiply',
             'envelope_distance',
             'envelope_weight',
+            # DD-48 enmienda B (PRE-02) grupo B-min: bendy bones (reposo)
+            'bbone_segments',
+            'bbone_x',
+            'bbone_z',
+            'bbone_easein',
+            'bbone_easeout',
         ]
         data = dumper.dump(datablock)
 
