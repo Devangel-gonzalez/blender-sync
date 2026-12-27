@@ -494,6 +494,11 @@ def load_constraints(
         constraint_type = dumped_constraint.get("type")
         new_constraint = constraints.new(constraint_type)
         loader.load(new_constraint, dumped_constraint)
+        # Blender resetea subtarget/space_subtarget al asignar target/space_object;
+        # el Loader (order=['*']) los escribe antes ⇒ re-aplicarlos tras el load.
+        for key in ("subtarget", "space_subtarget"):
+            if key in dumped_constraint and hasattr(new_constraint, key):
+                setattr(new_constraint, key, dumped_constraint[key])
 
 
 def object_pointer_props(modifier: bpy.types.Modifier):

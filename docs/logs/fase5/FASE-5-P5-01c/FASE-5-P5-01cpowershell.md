@@ -980,4 +980,76 @@ Untracked files:
 
 no changes added to commit (use "git add" and/or "git commit -a")
 PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2>
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git add .
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+Changes to be committed:
+  (use "git restore --staged <file>..." to unstage)
+        modified:   bl_types/bl_armature.py
+        modified:   bl_types/bl_object.py
+        new file:   docs/logs/fase5/FASE-5-P5-01b/5-01blogsHostyCliente.md
+        new file:   docs/logs/fase5/FASE-5-P5-01b/FASE-5-P5-01bpowershell.md
+        new file:   docs/logs/fase5/FASE-5-P5-01b/medicion_cruce.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_fase1b.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_fase1c.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_fase1d.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_fase2.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_fase3.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_fase4.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_fase4_cache.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_fase4_repro.log
+        new file:   docs/logs/fase5/FASE-5-P5-01b/test_live_sync.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/FASE-5-P5-01cpowershell.md
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_fase1b.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_fase1c.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_fase1d.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_fase2.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_fase3.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_fase4.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_fase4_cache.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_fase4_repro.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/test_live_sync.log
+        new file:   docs/logs/fase5/FASE-5-P5-01c/verifica_constraints.log
+
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git commit -m "FASE-5-P5-01b+c - DD-48 enmienda B: constraints de pose via dump_constraints/load_constraints (remove-loop) + bbone B-min; errata c corrige orden de argumentos (lista,coleccion); cierra PRE-02 - bl_types\bl_armature.py, bl_types\bl_object.py, logs\fase5\FASE-5-P5-01b\*, logs\fase5\FASE-5-P5-01c\*"
+>>
+[main 303a5bb] FASE-5-P5-01b+c - DD-48 enmienda B: constraints de pose via dump_constraints/load_constraints (remove-loop) + bbone B-min; errata c corrige orden de argumentos (lista,coleccion); cierra PRE-02 - bl_types\bl_armature.py, bl_types\bl_object.py, logs\fase5\FASE-5-P5-01b\*, logs\fase5\FASE-5-P5-01c\*
+ 25 files changed, 2367 insertions(+), 5 deletions(-)
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/5-01blogsHostyCliente.md
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/FASE-5-P5-01bpowershell.md
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/medicion_cruce.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_fase1b.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_fase1c.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_fase1d.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_fase2.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_fase3.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_fase4.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_fase4_cache.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_fase4_repro.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01b/test_live_sync.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/FASE-5-P5-01cpowershell.md
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_fase1b.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_fase1c.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_fase1d.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_fase2.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_fase3.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_fase4.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_fase4_cache.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_fase4_repro.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/test_live_sync.log
+ create mode 100644 docs/logs/fase5/FASE-5-P5-01c/verifica_constraints.log
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git push
+Enumerating objects: 40, done.
+Counting objects: 100% (40/40), done.
+Delta compression using up to 8 threads
+Compressing objects: 100% (33/33), done.
+Writing objects: 100% (33/33), 38.95 KiB | 2.16 MiB/s, done.
+Total 33 (delta 18), reused 0 (delta 0), pack-reused 0 (from 0)
+remote: Resolving deltas: 100% (18/18), completed with 6 local objects.
+To https://github.com/Devangel-gonzalez/blender-sync.git
+   83eaf90..303a5bb  main -> main
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2>
+
 ```
