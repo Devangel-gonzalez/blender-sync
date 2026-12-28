@@ -27,7 +27,10 @@ modifier when it is removed, as every reload does.
 
 P5-01f (DD-17): an Armature constraint keeps its list of targets, and an
 Action constraint its Action and slot. The shape keys of a curve keep the
-radius, tilt and handles of each point, which a Spline IK reads. Look for the final `RESULT: PASS` line.
+radius, tilt and handles of each point, which a Spline IK reads.
+
+P5-01g (DD-17): rebuilding the constraints leaves the curves and drivers that
+point to them on the constraint they had. Look for the final `RESULT: PASS` line.
 """
 
 import pickle
@@ -373,6 +376,57 @@ def curve_shape_keys(bpy, BlObject):
         bpy.data.curves.remove(curve)
 
 
+def influence_curves(bpy, BlObject):
+    section("P5-01g: curvas de influencia tras recargar")
+    view = bpy.context.preferences.view
+    initial = view.language, view.use_translate_new_dataname
+    for language in ('en_US', 'es'):
+        view.language = language
+        view.use_translate_new_dataname = True
+        purge_actions(bpy)
+        rig = fresh_rig(bpy)
+        reader = bpy.data.objects.new("reader", None)
+        expected = []
+        for owner, prefix in ((rig.pose.bones["leg"], 'pose.bones["leg"].'),
+                              (rig, "")):
+            # The second constraint has the name every new one is born with.
+            owner.constraints.new('CHILD_OF').name = "First"
+            animated = owner.constraints.new('CHILD_OF')
+            default_name = animated.name
+            path = f'{prefix}constraints["{default_name}"].influence'
+            for frame, value in ((1, 0.0), (20, 1.0)):
+                animated.influence = value
+                animated.keyframe_insert("influence", frame=frame)
+            expected.append(path)
+            target = reader.driver_add(
+                "location", len(expected) - 1).driver.variables.new().targets[0]
+            target.id = rig
+            target.data_path = path
+        action = rig.animation_data.action
+        action.uuid = "uuid-influence"
+        slot = rig.animation_data.action_slot
+        data = pickle.loads(pickle.dumps(BlObject.dump(rig), protocol=4))
+
+        for attempt in ("primera carga", "recarga"):
+            BlObject.load(data, rig)
+            curves = [
+                curve.data_path for bag in action.layers[0].strips[0].channelbags
+                for curve in bag.fcurves]
+            check(sorted(curves) == sorted(expected),
+                  f"{language}, {attempt}: cada curva sigue en "
+                  f"'{default_name}'")
+            targets = [
+                driver.driver.variables[0].targets[0].data_path
+                for driver in reader.animation_data.drivers]
+            check(targets == expected,
+                  f"{language}, {attempt}: los drivers de otro objeto tambien")
+            check(rig.animation_data.action == action
+                  and rig.animation_data.action_slot == slot,
+                  f"{language}, {attempt}: conserva su Action y su slot")
+        bpy.data.objects.remove(reader)
+    view.language, view.use_translate_new_dataname = initial
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -389,6 +443,7 @@ def main():
         armature_targets(bpy, BlObject)
         action_constraint(bpy, BlObject, BlAction)
         curve_shape_keys(bpy, BlObject)
+        influence_curves(bpy, BlObject)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")

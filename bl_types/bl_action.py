@@ -340,6 +340,17 @@ def apply_fcurve_group(fcurve, groups, group_name):
     fcurve.group = group
 
 
+def iter_action_fcurves(action):
+    """Every F-Curve of an action, whatever slot holds it."""
+    if bpy.app.version < (5, 0, 0):
+        yield from action.fcurves
+        return
+    for slot in action.slots:
+        channelbag = anim_utils.action_get_channelbag_for_slot(action, slot)
+        if channelbag is not None:
+            yield from channelbag.fcurves
+
+
 def count_action_curves(action):
     """Total number of F-Curves an action currently holds.
 

@@ -16,6 +16,7 @@
 # ##### END GPL LICENSE BLOCK #####
 
 import logging
+from contextlib import contextmanager
 
 import bpy
 import mathutils
@@ -26,6 +27,7 @@ from replication.protocol import ReplicatedDatablock
 from ..utils import get_preferences
 from .bl_action import (
     dump_animation_data,
+    iter_action_fcurves,
     load_animation_data,
     resolve_animation_dependencies,
 )
@@ -614,6 +616,65 @@ def constraint_actions(datablock: bpy.types.Object) -> list:
     ]
 
 
+def _animated_ids():
+    for prop in bpy.data.bl_rna.properties:
+        if prop.type != 'COLLECTION' or prop.identifier == "all_ids":
+            continue
+        for item in getattr(bpy.data, prop.identifier):
+            yield item
+            node_tree = getattr(item, "node_tree", None)
+            if node_tree:
+                yield node_tree
+
+
+def _constraint_path_holders(datablock: bpy.types.Object):
+    """Yield whatever stores a path to a constraint of the object.
+
+    Its own drivers are left out: Blender deletes them with the constraint,
+    and load_animation_data creates them again.
+    """
+    actions = set()
+    anim_data = datablock.animation_data
+    if anim_data:
+        actions.add(anim_data.action)
+        for track in anim_data.nla_tracks:
+            actions.update(strip.action for strip in track.strips)
+    for action in actions - {None}:
+        yield from iter_action_fcurves(action)
+
+    for item in _animated_ids():
+        anim_data = getattr(item, "animation_data", None)
+        if item == datablock or not anim_data:
+            continue
+        for driver in anim_data.drivers:
+            for variable in driver.driver.variables:
+                for target in variable.targets:
+                    if target.id == datablock:
+                        yield target
+
+
+@contextmanager
+def keep_constraint_paths(datablock: bpy.types.Object):
+    """Undo the animation paths Blender rewrites while constraints are rebuilt.
+
+    A constraint is born with a default name, which depends on the interface
+    language, and renaming it redirects every path that used that name. When
+    another constraint of the stack really has it, its curves end up on the
+    wrong constraint.
+    """
+    saved = [
+        (holder, holder.data_path)
+        for holder in _constraint_path_holders(datablock)
+        if "constraints[" in holder.data_path
+    ]
+    try:
+        yield
+    finally:
+        for holder, data_path in saved:
+            if holder.data_path != data_path:
+                holder.data_path = data_path
+
+
 def load_constraints(
     dumped_constraints: list, constraints: bpy.types.bpy_prop_collection
 ):
@@ -905,19 +966,20 @@ class BlObject(ReplicatedDatablock):
                 raise Exception("No pose data yet (Fixed in a near futur)")
 
             # Bones
-            for bone in data["pose"]["bones"]:
-                target_bone = datablock.pose.bones.get(bone)
-                bone_data = data["pose"]["bones"].get(bone)
+            with keep_constraint_paths(datablock):
+                for bone in data["pose"]["bones"]:
+                    target_bone = datablock.pose.bones.get(bone)
+                    bone_data = data["pose"]["bones"].get(bone)
 
-                if "constraints" in bone_data.keys():
-                    # DD-48 enmienda B: reconstruir la pila (new(type)+Loader.load),
-                    # no loader.load sobre el PoseBone (que no aplicaba nada).
-                    load_constraints(bone_data["constraints"], target_bone.constraints)
+                    if "constraints" in bone_data.keys():
+                        # DD-48 enmienda B: reconstruir la pila (new(type)+Loader.load),
+                        # no loader.load sobre el PoseBone (que no aplicaba nada).
+                        load_constraints(bone_data["constraints"], target_bone.constraints)
 
-                load_custom_properties(
-                    target_bone, bone_data.get("custom_properties", {}))
+                    load_custom_properties(
+                        target_bone, bone_data.get("custom_properties", {}))
 
-                load_pose(target_bone, bone_data)
+                    load_pose(target_bone, bone_data)
 
         # TODO: find another way...
         if datablock.empty_display_type == "IMAGE":
@@ -943,7 +1005,8 @@ class BlObject(ReplicatedDatablock):
 
         constraints = data.get("constraints")
         if constraints:
-            load_constraints(constraints, datablock.constraints)
+            with keep_constraint_paths(datablock):
+                load_constraints(constraints, datablock.constraints)
 
         # DD-48 errata e (PRE-02): los drivers van despues de lo que usan.
         # Blender borra los drivers de un constraint o modificador al quitarlo, y
