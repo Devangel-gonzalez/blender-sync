@@ -344,6 +344,9 @@ def find_geometry_nodes_dependencies(
 def dump_vertex_groups(src_object: bpy.types.Object) -> dict:
     """Dump object's vertex groups
 
+    Weights are listed per point, as (group index, weight), because their order
+    inside each point is part of the data (DD-28).
+
     :param target_object: dump vertex groups of this object
     :type  target_object: bpy.types.Object
     """
@@ -351,23 +354,18 @@ def dump_vertex_groups(src_object: bpy.types.Object) -> dict:
         logging.warning(
             "Grease pencil vertex groups are not supported yet. More info: https://gitlab.com/slumber/multi-user/-/issues/161"
         )
-    else:
-        points_attr = (
-            "vertices" if isinstance(src_object.data, bpy.types.Mesh) else "points"
-        )
-        dumped_vertex_groups = {}
+        return None
 
-        # Vertex group metadata
-        for vg in src_object.vertex_groups:
-            dumped_vertex_groups[vg.index] = {"name": vg.name, "vertices": []}
-
-        # Vertex group assignation
-        for vert in getattr(src_object.data, points_attr):
-            for vg in vert.groups:
-                vertices = dumped_vertex_groups.get(vg.group)["vertices"]
-                vertices.append((vert.index, vg.weight))
-
-    return dumped_vertex_groups
+    points_attr = (
+        "vertices" if isinstance(src_object.data, bpy.types.Mesh) else "points"
+    )
+    return {
+        "names": [vg.name for vg in src_object.vertex_groups],
+        "weights": [
+            [(vg.group, vg.weight) for vg in point.groups]
+            for point in getattr(src_object.data, points_attr)
+        ],
+    }
 
 
 def load_vertex_groups(dumped_vertex_groups: dict, target_object: bpy.types.Object):
@@ -379,10 +377,24 @@ def load_vertex_groups(dumped_vertex_groups: dict, target_object: bpy.types.Obje
     :type  target_object: bpy.types.Object
     """
     target_object.vertex_groups.clear()
-    for vg in dumped_vertex_groups.values():
-        vertex_group = target_object.vertex_groups.new(name=vg["name"])
-        for index, weight in vg["vertices"]:
-            vertex_group.add([index], weight, "REPLACE")
+
+    if "names" not in dumped_vertex_groups:
+        # Session snapshot (.db) saved before DD-28: weights listed per group.
+        for vg in dumped_vertex_groups.values():
+            vertex_group = target_object.vertex_groups.new(name=vg["name"])
+            for index, weight in vg["vertices"]:
+                vertex_group.add([index], weight, "REPLACE")
+        return
+
+    vertex_groups = [
+        target_object.vertex_groups.new(name=name)
+        for name in dumped_vertex_groups["names"]
+    ]
+    # Blender appends each weight to its point, so adding them point by point
+    # reproduces the order.
+    for index, weights in enumerate(dumped_vertex_groups["weights"]):
+        for group, weight in weights:
+            vertex_groups[group].add([index], weight, "REPLACE")
 
 
 def dump_curve_key_points(key: bpy.types.ShapeKey) -> list:

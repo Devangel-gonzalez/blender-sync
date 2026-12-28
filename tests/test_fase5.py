@@ -33,7 +33,9 @@ P5-01g (DD-17): rebuilding the constraints leaves the curves and drivers that
 point to them on the constraint they had.
 
 P5-02 (DD-42): a node tree keeps its active node and the texture that Solid
-shows, which are two different settings. Look for the final `RESULT: PASS` line.
+shows, which are two different settings.
+
+P5-03 (DD-28): the weights of a vertex keep their order. Look for the final `RESULT: PASS` line.
 """
 
 import pickle
@@ -521,6 +523,84 @@ def active_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup):
           "un dump anterior al parche carga sin error")
 
 
+def weights_of(points):
+    return [[(g.group, round(g.weight, 6)) for g in point.groups]
+            for point in points]
+
+
+def weight_order(bpy, BlObject):
+    section("P5-03: orden de los pesos por vertice")
+    names = ["b", "a", "c", "empty"]
+    # Point 1 has no weights; point 2 has one of zero.
+    rows = [[(2, 0.25), (0, 0.5), (1, 0.25)], [], [(1, 0.0), (0, 1.0)],
+            [(0, 0.1), (1, 0.2), (2, 0.3)]]
+    for label in ("malla", "lattice"):
+        if label == "malla":
+            datablock = bpy.data.meshes.new("Weights")
+            datablock.from_pydata([(i, 0, 0) for i in range(4)], [], [])
+            points = datablock.vertices
+        else:
+            datablock = bpy.data.lattices.new("Weights")
+            datablock.points_u = datablock.points_v = 2
+            datablock.points_w = 1
+            points = datablock.points
+        datablock.uuid = "uuid-weights-data"
+        obj = bpy.data.objects.new("weights", datablock)
+        obj.uuid = "uuid-weights"
+        for name in names:
+            obj.vertex_groups.new(name=name)
+        for index, row in enumerate(rows):
+            for group, weight in row:
+                obj.vertex_groups[group].add([index], weight, 'REPLACE')
+        expected = weights_of(points)
+        check([[g for g, _ in row] for row in expected]
+              == [[g for g, _ in row] for row in rows],
+              f"{label}, Host: el orden de partida no es el de los grupos")
+        try:
+            data = pickle.loads(pickle.dumps(BlObject.dump(obj), protocol=4))
+        except AttributeError as error:
+            check(False, f"{label}: el dump falla ({error})")
+            continue
+        for attempt in ("primera carga", "recarga"):
+            BlObject.load(data, obj)
+            check(weights_of(points) == expected,
+                  f"{label}, {attempt}: mismos pesos en el mismo orden")
+            check([group.name for group in obj.vertex_groups] == names,
+                  f"{label}, {attempt}: mismos grupos, tambien el vacio")
+
+        obj.vertex_groups["a"].remove([0])
+        obj.vertex_groups["a"].add([0], 0.75, 'REPLACE')
+        obj.vertex_groups["c"].add([1], 0.5, 'REPLACE')
+        edited = weights_of(points)
+        delta = BlObject.compute_delta(data, BlObject.dump(obj))
+        BlObject.load(data, obj)
+        BlObject.load(data + delta, obj)
+        check(weights_of(points) == edited,
+              f"{label}: un cambio de pesos llega por delta")
+
+        # Format of the snapshots saved before this patch.
+        data["vertex_groups"] = {
+            index: {"name": name, "vertices": [
+                (vertex, weight) for vertex, row in enumerate(rows)
+                for group, weight in row if group == index]}
+            for index, name in enumerate(names)}
+        BlObject.load(data, obj)
+        check([sorted(row) for row in weights_of(points)]
+              == [sorted(row) for row in expected],
+              f"{label}: una sesion guardada antes del parche carga sus pesos")
+        bpy.data.objects.remove(obj)
+
+    grease_pencil = bpy.data.objects.new(
+        "gp", bpy.data.grease_pencils.new("gp"))
+    grease_pencil.vertex_groups.new(name="a")
+    try:
+        BlObject.dump(grease_pencil)
+        check(True, "Grease Pencil con grupos no rompe el dump")
+    except UnboundLocalError:
+        check(False, "Grease Pencil con grupos no rompe el dump")
+    bpy.data.objects.remove(grease_pencil)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -542,6 +622,7 @@ def main():
         curve_shape_keys(bpy, BlObject)
         influence_curves(bpy, BlObject)
         active_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup)
+        weight_order(bpy, BlObject)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")
