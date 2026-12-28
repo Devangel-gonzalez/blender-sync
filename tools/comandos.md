@@ -8,7 +8,7 @@
 
 #### Aplicar parches
 
-- `git apply patches\*\*\*.patch`  
+- `git apply patches\*.patch`  
   **Aplica parches que estan dentro de la carpeta patches\***
 
 #### Arnés
@@ -16,7 +16,7 @@
 - `mkdir docs\logs\fase1b -Force`
 - `& "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase1b.py 2>&1 | Tee-Object -FilePath docs\logs\fase1b\p1b-01-02.log`
 - `& "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_live_sync.py 2>&1 | Tee-Object -FilePath docs\logs\fase1b\p1b-01-02-regresion.log`  
-  **No sé.**
+  **Arneses, tienen que actualizarse cada carpeta entre fases o subfases**
 
 ### Actualizar la extension instalable
 
@@ -26,8 +26,3 @@
 C:\Users\israe\Documents\Blender\Proyectos\L\Test true-level-playblast\LA0206 - Buttfuck - 2 - copia.blend
 
 & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python tests/test_fase4_repro.py -- "C:\Users\israe\Documents\Blender\Proyectos\L\Test true-level-playblast\LA0206 - Buttfuck - 2 - copia.blend" 2>&1 | Tee-Object -FilePath docs\logs\fase4\FASE-4-P4-05e\repro_real.log
-
-
-
-
-
