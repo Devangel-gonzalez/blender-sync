@@ -383,6 +383,22 @@ def load_vertex_groups(dumped_vertex_groups: dict, target_object: bpy.types.Obje
             vertex_group.add([index], weight, "REPLACE")
 
 
+def dump_curve_key_points(key: bpy.types.ShapeKey) -> list:
+    """Dump what a curve shape key holds per point besides its position.
+
+    Read point by point because Bezier and NURBS points, which one curve can
+    mix, do not share the same attributes.
+    """
+    points = []
+    for point in key.data:
+        dumped_point = {"radius": point.radius, "tilt": point.tilt}
+        if hasattr(point, "handle_left"):
+            dumped_point["handle_left"] = tuple(point.handle_left)
+            dumped_point["handle_right"] = tuple(point.handle_right)
+        points.append(dumped_point)
+    return points
+
+
 def dump_shape_keys(target_key: bpy.types.Key) -> dict:
     """Dump the target shape_keys datablock to a dict using numpy
 
@@ -403,6 +419,8 @@ def dump_shape_keys(target_key: bpy.types.Key) -> dict:
     for key in target_key.key_blocks:
         dumped_key_block = dumper.dump(key)
         dumped_key_block["data"] = np_dump_collection(key.data, ["co"])
+        if isinstance(target_key.user, bpy.types.Curve):
+            dumped_key_block["curve_points"] = dump_curve_key_points(key)
         dumped_key_block["relative_key"] = key.relative_key.name
         dumped_key_blocks.append(dumped_key_block)
 
@@ -433,6 +451,10 @@ def load_shape_keys(dumped_shape_keys: dict, target_object: bpy.types.Object):
 
         loader.load(key_block, dumped_key_block)
         np_load_collection(dumped_key_block["data"], key_block.data, ["co"])
+        for point, dumped_point in zip(
+                key_block.data, dumped_key_block.get("curve_points", [])):
+            for attribute, value in dumped_point.items():
+                setattr(point, attribute, value)
 
     # Load relative key after all
     for dumped_key_block in dumped_key_blocks:
@@ -502,8 +524,94 @@ def dump_constraints(constraints: bpy.types.bpy_prop_collection) -> list:
     dumper.include_filter = None
     dumped_constraints = []
     for constraint in constraints:
-        dumped_constraints.append(dumper.dump(constraint))
+        dumped_constraint = dumper.dump(constraint)
+        if constraint.type == "ARMATURE":
+            dump_armature_targets(constraint, dumped_constraint)
+        elif constraint.type == "ACTION":
+            dump_constraint_action(constraint, dumped_constraint)
+        dumped_constraints.append(dumped_constraint)
     return dumped_constraints
+
+
+def dump_armature_targets(constraint: bpy.types.Constraint, dumped: dict):
+    """Record the target list, which the generic Loader cannot rebuild."""
+    dumped.pop("targets", None)
+    dumped["armature_targets"] = [
+        {
+            "target": target.target.name if target.target else None,
+            "target_uuid": getattr(target.target, "uuid", None),
+            "subtarget": target.subtarget,
+            "weight": target.weight,
+        }
+        for target in constraint.targets
+    ]
+
+
+def load_armature_targets(constraint: bpy.types.Constraint, dumped: dict):
+    for dumped_target in dumped.get("armature_targets", []):
+        # An unresolved target still takes its place: drivers address the
+        # list by index.
+        target = constraint.targets.new()
+        name = dumped_target["target"]
+        if name:
+            target.target = resolve_datablock_from_uuid(
+                dumped_target["target_uuid"], bpy.data.objects, name)
+            if target.target is None:
+                logging.warning(
+                    f"Constraint '{constraint.name}': could not resolve the "
+                    f"target object '{name}'")
+        # Assigning the target resets the subtarget, so it goes after.
+        target.subtarget = dumped_target["subtarget"]
+        target.weight = dumped_target["weight"]
+
+
+def dump_constraint_action(constraint: bpy.types.Constraint, dumped: dict):
+    """Record the Action by uuid and its slot by identifier.
+
+    A slot handle is only valid in the file that created it.
+    """
+    for key in ("action", "action_slot", "action_slot_handle",
+                "action_suitable_slots", "last_slot_identifier"):
+        dumped.pop(key, None)
+    action = constraint.action
+    dumped["action_name"] = action.name if action else None
+    dumped["action_uuid"] = getattr(action, "uuid", None)
+    slot = getattr(constraint, "action_slot", None)
+    dumped["action_slot_id"] = slot.identifier if slot else None
+
+
+def load_constraint_action(constraint: bpy.types.Constraint, dumped: dict):
+    name = dumped.get("action_name")
+    if not name:
+        return
+    action = resolve_datablock_from_uuid(
+        dumped["action_uuid"], bpy.data.actions, name)
+    if action is None:
+        logging.warning(
+            f"Constraint '{constraint.name}': could not resolve the Action "
+            f"'{name}'")
+        return
+    constraint.action = action
+    if hasattr(constraint, "action_slot"):
+        # Blender may pick a slot on its own when the Action is assigned.
+        slot_id = dumped["action_slot_id"]
+        slot = action.slots.get(slot_id) if slot_id else None
+        if slot is None and slot_id and len(action.slots) == 1:
+            slot = action.slots[0]
+        constraint.action_slot = slot
+
+
+def constraint_actions(datablock: bpy.types.Object) -> list:
+    """Actions used by the Action constraints of an object and its bones."""
+    owners = [datablock]
+    if datablock.pose:
+        owners.extend(datablock.pose.bones)
+    return [
+        constraint.action
+        for owner in owners
+        for constraint in owner.constraints
+        if constraint.type == "ACTION" and constraint.action
+    ]
 
 
 def load_constraints(
@@ -529,6 +637,10 @@ def load_constraints(
         for key in ("subtarget", "space_subtarget"):
             if key in dumped_constraint and hasattr(new_constraint, key):
                 setattr(new_constraint, key, dumped_constraint[key])
+        if constraint_type == "ARMATURE":
+            load_armature_targets(new_constraint, dumped_constraint)
+        elif constraint_type == "ACTION":
+            load_constraint_action(new_constraint, dumped_constraint)
 
 
 def object_pointer_props(modifier: bpy.types.Modifier):
@@ -1092,6 +1204,7 @@ class BlObject(ReplicatedDatablock):
             deps.extend(resolve_animation_dependencies(datablock.data.shape_keys))
 
         deps.extend(resolve_animation_dependencies(datablock))
+        deps.extend(constraint_actions(datablock))
 
         return deps
 

@@ -23,8 +23,11 @@ P5-01e (DD-48 / PRE-02): pose bone custom properties travel, and drivers are
 created after the properties they read and the constraints and modifiers they
 drive. Blender flags a driver without its source property invalid for good (a
 driven scale then stays at 0), and deletes the drivers of a constraint or
-modifier when it is removed, as every reload does. Look for the final
-`RESULT: PASS` line.
+modifier when it is removed, as every reload does.
+
+P5-01f (DD-17): an Armature constraint keeps its list of targets, and an
+Action constraint its Action and slot. The shape keys of a curve keep the
+radius, tilt and handles of each point, which a Spline IK reads. Look for the final `RESULT: PASS` line.
 """
 
 import pickle
@@ -229,6 +232,147 @@ def evaluate_strength(bpy, obj):
     return obj.modifiers["Displace"].strength
 
 
+def purge_actions(bpy):
+    for action in list(bpy.data.actions):
+        bpy.data.actions.remove(action)
+
+
+def armature_targets(bpy, BlObject):
+    section("P5-01f: targets del constraint Armature")
+    path = 'pose.bones["leg"].constraints["Armature"].targets[{}].weight'
+    host = fresh_rig(bpy)
+    host.pose.bones["ctl"]["parent_switch"] = 1
+    constraint = host.pose.bones["leg"].constraints.new('ARMATURE')
+    for bone, weight in (("ctl", 0.25), ("thigh", 0.75), ("ctl", 0.0)):
+        target = constraint.targets.new()
+        target.target = host
+        target.subtarget = bone
+        target.weight = weight
+    empty = constraint.targets.new()
+    empty.weight = 0.5
+    driver = host.driver_add(path.format(2)).driver
+    variable = driver.variables.new()
+    variable.name = "var"
+    variable.targets[0].id = host
+    variable.targets[0].data_path = 'pose.bones["ctl"]["parent_switch"]'
+    driver.expression = "var == 1"
+    object_constraint = host.constraints.new('ARMATURE')
+    object_constraint.targets.new().subtarget = "ctl"
+    evaluate(bpy, host)
+    data = pickle.loads(pickle.dumps(BlObject.dump(host), protocol=4))
+
+    client = fresh_rig(bpy)
+    client.name = "renamed_on_client"
+    expected = [(client, "ctl", 0.25), (client, "thigh", 0.75),
+                (client, "ctl", 1.0), (None, "", 0.5)]
+    for attempt in ("primera carga", "recarga"):
+        BlObject.load(data, client)
+        client.name = "renamed_on_client"
+        state = evaluate(bpy, client)
+        got = [(t.target, t.subtarget, round(t.weight, 4)) for t in
+               client.pose.bones["leg"].constraints["Armature"].targets]
+        check(got == expected,
+              f"{attempt}: mismo objeto, hueso, peso y orden "
+              f"({len(got)} de {len(expected)} targets)")
+        check(state["drivers"] == 1 and state["invalid"] == 0,
+              f"{attempt}: el driver del peso es valido")
+    check(len(client.constraints[0].targets) == 1,
+          "el constraint Armature de objeto tambien conserva sus targets")
+
+
+def action_constraint(bpy, BlObject, BlAction):
+    section("P5-01f: Action del constraint Action")
+    purge_actions(bpy)
+    host = fresh_rig(bpy)
+    action = bpy.data.actions.new("open_hand")
+    action.uuid = "uuid-action"
+    for name in ("first", "second"):
+        slot = action.slots.new('OBJECT', name)
+        strip = (action.layers[0].strips[0] if action.layers else
+                 action.layers.new("Layer").strips.new(type='KEYFRAME'))
+        curve = strip.channelbag(slot, ensure=True).fcurves.new(
+            'pose.bones["leg"].location', index=0)
+        curve.keyframe_points.insert(1, 0.0)
+    constraint = host.pose.bones["leg"].constraints.new('ACTION')
+    constraint.action = action
+    constraint.action_slot = action.slots[1]
+    no_slot = host.pose.bones["leg"].constraints.new('ACTION')
+    no_slot.name = "no_slot"
+    no_slot.action = action
+    no_slot.action_slot = None
+    host.pose.bones["leg"].constraints.new('ACTION').name = "no_action"
+
+    check(action in BlObject.resolve_deps(host),
+          "la Action del constraint se declara como dependencia")
+    data = pickle.loads(pickle.dumps(BlObject.dump(host), protocol=4))
+    action_data = pickle.loads(pickle.dumps(BlAction.dump(action), protocol=4))
+
+    client = fresh_rig(bpy)
+    purge_actions(bpy)
+    received = BlAction.construct(action_data)
+    received.uuid = "uuid-action"
+    received.name = "renamed_on_client"
+    BlAction.load(action_data, received)
+    received.name = "renamed_on_client"
+    for attempt in ("primera carga", "recarga"):
+        BlObject.load(data, client)
+        got = client.pose.bones["leg"].constraints
+        slot = got["Action"].action_slot
+        check(got["Action"].action == received
+              and slot is not None and slot.name_display == "second",
+              f"{attempt}: misma Action y mismo slot")
+        check(got["no_slot"].action == received
+              and got["no_slot"].action_slot is None,
+              f"{attempt}: Action sin slot, igual que en el Host")
+        check(got["no_action"].action is None,
+              f"{attempt}: un constraint sin Action sigue sin Action")
+
+    purge_actions(bpy)
+    BlObject.load(data, client)
+    check(client.pose.bones["leg"].constraints["Action"].action is None,
+          "si la Action no existe, la carga termina sin error")
+
+
+def curve_shape_keys(bpy, BlObject):
+    section("P5-01f: shape keys de curva")
+    for spline_type in ('BEZIER', 'NURBS'):
+        curve = bpy.data.curves.new("Path", 'CURVE')
+        curve.dimensions = '3D'
+        spline = curve.splines.new(spline_type)
+        points = (spline.bezier_points if spline_type == 'BEZIER'
+                  else spline.points)
+        points.add(1)
+        obj = bpy.data.objects.new("path", curve)
+        curve.uuid = "uuid-path-data"
+        obj.uuid = "uuid-path"
+        bpy.context.scene.collection.objects.link(obj)
+        obj.shape_key_add(name="Basis")
+        key = obj.shape_key_add(name="Thin")
+        expected = []
+        for index, point in enumerate(key.data):
+            point.co = (index, 1.0, 2.0)
+            point.radius = 0.25 + index
+            point.tilt = 0.5
+            values = [tuple(point.co), point.radius, point.tilt]
+            if spline_type == 'BEZIER':
+                point.handle_left = (index - 1.0, 3.0, 0.0)
+                point.handle_right = (index + 1.0, 4.0, 0.0)
+                values += [tuple(point.handle_left), tuple(point.handle_right)]
+            expected.append(values)
+        data = pickle.loads(pickle.dumps(BlObject.dump(obj), protocol=4))
+        BlObject.load(data, obj)
+        got = []
+        for point in curve.shape_keys.key_blocks["Thin"].data:
+            values = [tuple(point.co), point.radius, point.tilt]
+            if spline_type == 'BEZIER':
+                values += [tuple(point.handle_left), tuple(point.handle_right)]
+            got.append(values)
+        check(got == expected,
+              f"{spline_type}: posicion, radio, tilt y asas de cada punto")
+        bpy.data.objects.remove(obj)
+        bpy.data.curves.remove(curve)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -236,11 +380,15 @@ def main():
     addon_utils.enable(PACKAGE_NAME, default_set=True, persistent=True)
     if not hasattr(bpy.types.ID, "uuid"):
         bpy.types.ID.uuid = bpy.props.StringProperty(name="UUID", default="")
+    from multi_user.bl_types.bl_action import BlAction
     from multi_user.bl_types.bl_object import BlObject
 
     try:
         bone_props(bpy, BlObject)
         modifier_drivers(bpy, BlObject)
+        armature_targets(bpy, BlObject)
+        action_constraint(bpy, BlObject, BlAction)
+        curve_shape_keys(bpy, BlObject)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")
