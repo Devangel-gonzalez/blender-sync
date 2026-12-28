@@ -46,6 +46,10 @@ and an edit only sends what changed.
 
 P5-05b (DD-47): a change of frame sends nothing until the frame stops changing.
 
+P5-06: the way bones are drawn, the handle types of Bezier splines and the
+extrapolation and mute of animation curves arrive. A finished transform does
+not count as running, and the live overlay always removes its keyframes.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -1604,6 +1608,342 @@ def frame_changes(bpy):
     purge_actions(bpy)
 
 
+def bone_display(bpy, BlObject):
+    section("P5-06: como se dibujan los huesos")
+    # Blender 5.0 added some of them.
+    values = {name: value for name, value in (
+        ("custom_shape_translation", (1.0, 2.0, 3.0)),
+        ("custom_shape_rotation_euler", (0.5, 0.25, 0.125)),
+        ("custom_shape_wire_width", 4.0),
+        ("use_transform_at_custom_shape", True),
+        ("use_transform_around_custom_shape", True),
+        ("hide", True),
+    ) if name in bpy.types.PoseBone.bl_rna.properties}
+
+    def held(bone):
+        got = {}
+        for name in values:
+            value = getattr(bone, name)
+            got[name] = tuple(value) if hasattr(value, "__len__") else value
+        return got
+
+    host = fresh_rig(bpy)
+    bones = host.pose.bones
+    # Each one points to a bone that loads after it, and before it.
+    bones["ctl"].custom_shape_transform = bones["leg"]
+    bones["leg"].custom_shape_transform = bones["ctl"]
+    for name, value in values.items():
+        setattr(bones["ctl"], name, value)
+    expected = held(bones["ctl"])
+    data = travel(BlObject.dump(host))
+    bones["leg"].custom_shape_transform = None
+    bones["ctl"].custom_shape_transform = bones["thigh"]
+    changed = travel(BlObject.dump(host))
+
+    client = fresh_rig(bpy)
+    for attempt in ("primera carga", "recarga"):
+        BlObject.load(data, client)
+        bones = client.pose.bones
+        check(bones["ctl"].custom_shape_transform == bones["leg"]
+              and bones["leg"].custom_shape_transform == bones["ctl"]
+              and bones["thigh"].custom_shape_transform is None,
+              f"{attempt}: cada hueso apunta como el hueso que toma de guia")
+        for name, value in held(bones["ctl"]).items():
+            check(value == expected[name], f"{attempt}: {name} llega: {value}")
+    BlObject.load(changed, client)
+    check(bones["leg"].custom_shape_transform is None
+          and bones["ctl"].custom_shape_transform == bones["thigh"],
+          "cambiarlo o quitarlo en el Host tambien llega")
+
+    for bone in changed["pose"]["bones"].values():
+        for name in ("custom_shape_transform", *values):
+            bone.pop(name, None)
+    BlObject.load(changed, client)
+    check(bones["ctl"].custom_shape_transform == bones["thigh"],
+          "un dump anterior al parche carga sin error")
+
+
+def bezier_handles(bpy, BlCurve):
+    section("P5-06: tipos de asa de las curvas Bezier")
+
+    def curve(name):
+        data = bpy.data.curves.new(name, 'CURVE')
+        data.dimensions = '3D'
+        return data
+
+    types = ('AUTO', 'VECTOR', 'ALIGNED', 'FREE')
+    host = curve("host")
+    points = host.splines.new('BEZIER').bezier_points
+    points.add(3)
+    for index, (point, kind) in enumerate(zip(points, types)):
+        point.co = (index, index % 2, index * 0.5)
+        point.handle_left_type = kind
+        point.handle_right_type = kind
+        if kind in {'ALIGNED', 'FREE'}:
+            point.handle_left = (index - 0.4, 0.2, index * 0.5)
+            point.handle_right = (index + 0.8, 1.4, index * 0.5)
+    bpy.context.view_layer.update()
+
+    def state(data):
+        return [(point.handle_left_type, point.handle_right_type)
+                for point in data.splines[0].bezier_points]
+
+    def distance(a, b):
+        return max(
+            (getattr(p, name) - getattr(q, name)).length
+            for p, q in zip(a.splines[0].bezier_points,
+                            b.splines[0].bezier_points)
+            for name in ("co", "handle_left", "handle_right"))
+
+    data = travel(BlCurve.dump(host))
+    client = curve("client")
+    for attempt in ("primera carga", "recarga"):
+        BlCurve.load(data, client)
+        check(state(client) == [(kind, kind) for kind in types],
+              f"{attempt}: llegan los tipos: {state(client)}")
+        check(distance(host, client) < 1e-5,
+              f"{attempt}: y las asas quedan en su sitio "
+              f"({distance(host, client):.6f})")
+    host.splines[0].bezier_points[1].co.y = 3
+    client.splines[0].bezier_points[1].co.y = 3
+    for datablock in (host, client):
+        obj = bpy.data.objects.new("holder", datablock)
+        bpy.context.scene.collection.objects.link(obj)
+    bpy.context.view_layer.update()
+    check(distance(host, client) < 1e-5,
+          "al mover un punto, las asas automaticas responden igual")
+
+    for spline in data["splines"].values():
+        spline["bezier_points"].pop("handle_left_type", None)
+        spline["bezier_points"].pop("handle_right_type", None)
+    old = curve("old")
+    BlCurve.load(data, old)
+    check(len(old.splines) == 1, "un dump anterior al parche carga sin error")
+
+
+def curve_switches(bpy, BlAction, BlObject):
+    section("P5-06: silenciado y extrapolacion de las curvas")
+    purge_actions(bpy)
+    host, curves = action_with_curves(
+        bpy, "host", (("location", 0), ("location", 1)))
+    curves[0].extrapolation = 'LINEAR'
+    curves[1].mute = True
+    data = travel(BlAction.dump(host))
+    client = bpy.data.actions.new("client")
+    for attempt in ("primera carga", "recarga"):
+        BlAction.load(data, client)
+        got = client_curves(client)
+        state = [(got["location", index].extrapolation,
+                  got["location", index].mute) for index in (0, 1)]
+        check(state == [('LINEAR', False), ('CONSTANT', True)],
+              f"{attempt}: llegan los dos ajustes: {state}")
+        check(abs(got["location", 0].evaluate(60)
+                  - curves[0].evaluate(60)) < 1e-4,
+              f"{attempt}: la curva sigue igual despues del ultimo keyframe")
+    curves[1].mute = False
+    BlAction.load(travel(BlAction.dump(host)), client)
+    check(not client_curves(client)["location", 1].mute,
+          "dejar de silenciarla tambien llega")
+    # Blender 4.5 has no curves per slot.
+    for curve in (data.get("fcurves")
+                  or data["slots"][host.slots[0].identifier]["fcurves"]):
+        curve.pop("mute", None)
+        curve.pop("extrapolation", None)
+    BlAction.load(data, client)
+    check(client_curves(client)["location", 0].extrapolation == 'LINEAR',
+          "un dump anterior al parche carga sin error")
+    purge_actions(bpy)
+
+    host = fresh_rig(bpy)
+    driver_curve = host.driver_add('pose.bones["leg"].location', 0)
+    driver_curve.driver.expression = "1"
+    driver_curve.mute = True
+    data = travel(BlObject.dump(host))
+    client = fresh_rig(bpy)
+    BlObject.load(data, client)
+    check(client.animation_data.drivers[0].mute,
+          "un driver silenciado llega silenciado")
+    purge_actions(bpy)
+
+
+def finished_transform(live_sync):
+    from types import SimpleNamespace
+    section("P5-06: una transformacion terminada no sigue en curso")
+
+    def operator(name):
+        return SimpleNamespace(bl_idname=name)
+
+    def active(finished, *windows):
+        manager = SimpleNamespace(
+            operators=[operator(name) for name in finished],
+            windows=[SimpleNamespace(
+                modal_operators=[operator(name) for name in running])
+                for running in windows])
+        live_sync.bpy = SimpleNamespace(
+            context=SimpleNamespace(window_manager=manager))
+        return live_sync.interactive_transform_active() is not None
+
+    real = live_sync.bpy
+    try:
+        check(not active(["TRANSFORM_OT_translate"], []),
+              "soltar el hueso basta para volver a enviar")
+        check(active([], ["TRANSFORM_OT_translate"]),
+              "un arrastre se detecta aunque sea el primero")
+        check(active([], [], ["VIEW3D_OT_x", "TRANSFORM_OT_rotate"]),
+              "tambien en otra ventana o debajo de otro operador")
+        check(not active([], ["SCREEN_OT_animation_step"]),
+              "otro operador en curso no detiene el envio")
+    finally:
+        live_sync.bpy = real
+
+
+def overlay_keys(bpy, BlAction, BlObject, live_sync):
+    """The keyframes of the live overlay never outlive it."""
+    from types import SimpleNamespace
+
+    from multi_user import timers
+    from replication.constants import FETCHED, STATE_ACTIVE, UP
+    section("P5-06: keyframes temporales del Cliente")
+    path = 'pose.bones["ctl"].location'
+
+    def setup():
+        purge_actions(bpy)
+        rig = fresh_rig(bpy)
+        action, curves = action_with_curves(bpy, "rig", [(path, 0)])
+        action.uuid = "uuid-rig-action"
+        rig.animation_data_create().action = action
+        rig.animation_data.action_slot = action.slots[0]
+        other, _ = action_with_curves(bpy, "other", [(path, 0)])
+        other.uuid = "uuid-other-action"
+        return rig, action, other
+
+    def send(applier, action, value=4.0):
+        applier.apply({
+            "channel": "live_sync", "action": action,
+            "armature_uuid": "uuid-rig", "bone_name": "ctl", "frame": 30,
+            "location": (value, 5.0, 6.0), "rotation_mode": "QUATERNION",
+            "rotation": (1.0, 0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0)})
+
+    def keys(action):
+        return {(curve.data_path, curve.array_index): tuple(
+                    (round(point.co.x, 3), round(point.co.y, 3))
+                    for point in curve.keyframe_points)
+                for curve in action.layers[0].strips[0].channelbags[0].fcurves}
+
+    def receive(nodes, applier):
+        """Run the timer that applies what arrived from the Host."""
+        graph = {uuid: SimpleNamespace(
+            uuid=uuid, state=FETCHED, instance=instance, data=data,
+            dependencies=deps) for uuid, instance, data, deps in nodes}
+
+        class Graph(dict):
+            def rbfs_from(self, uuid):
+                return [*self[uuid].dependencies, uuid]
+
+            def get_parents(self, uuid):
+                return []
+
+        graph = Graph(graph)
+        loaders = {"Action": BlAction, "Object": BlObject}
+
+        def apply(repository, uuid, force=False):
+            for dep in graph.rbfs_from(uuid):
+                node = graph[dep]
+                if node.state == FETCHED or force:
+                    loader = loaders.get(node.data["type_id"])
+                    if loader:
+                        loader.load(node.data, node.instance)
+                    node.state = UP
+
+        def implementation(instance):
+            return SimpleNamespace(
+                bl_reload_parent=False,
+                bl_reload_child=isinstance(instance, bpy.types.Material))
+
+        real = (timers.session, timers.porcelain, live_sync.engine.applier)
+        timers.session = SimpleNamespace(
+            state=STATE_ACTIVE, repository=SimpleNamespace(
+                graph=graph, rdp=SimpleNamespace(
+                    get_implementation=implementation)))
+        timers.porcelain = SimpleNamespace(apply=apply)
+        live_sync.engine.applier = applier
+        try:
+            timers.ApplyTimer().execute()
+        finally:
+            timers.session, timers.porcelain, live_sync.engine.applier = real
+
+    def dumped(implementation, datablock, kind):
+        return {**travel(implementation.dump(datablock)), "type_id": kind}
+
+    rig, action, other = setup()
+    before = keys(action)
+    applier = live_sync.ClientPoseApplier()
+    send(applier, "start")
+    send(applier, "update")
+    check((30.0, 4.0) in keys(action)[path, 0], "el temporal esta puesto")
+    data = dumped(BlAction, other, "Action")
+    receive([("uuid-other-action", other, data, [])], applier)
+    send(applier, "end")
+    check(keys(action) == before,
+          "si llega la Action de otro objeto, el temporal se quita al terminar")
+
+    rig, action, other = setup()
+    material = bpy.data.materials.new("mat")
+    applier = live_sync.ClientPoseApplier()
+    send(applier, "start")
+    send(applier, "update")
+    receive([("mat", material, {"type_id": "Material"}, ["uuid-other-action"]),
+             ("uuid-other-action", other, data, [])], applier)
+    send(applier, "end")
+    check(keys(action) == before, "tampoco queda si llega un material animado")
+
+    # The Host inserts a keyframe where the overlay was: its data wins.
+    for name, order in (("la Action", 1), ("el objeto y con el su Action", 0)):
+        rig, action, other = setup()
+        curve = client_curves(action)[path, 0]
+        curve.keyframe_points.insert(30, 9.0)
+        confirmed = keys(action)
+        data = dumped(BlAction, action, "Action")
+        pose = dumped(BlObject, rig, "Object")
+        curve.keyframe_points.remove(curve.keyframe_points[-1])
+        applier = live_sync.ClientPoseApplier()
+        send(applier, "start")
+        send(applier, "update")
+        nodes = [("uuid-rig", rig, pose, ["uuid-rig-action"]),
+                 ("uuid-rig-action", action, data, [])]
+        receive(nodes[order:], applier)
+        send(applier, "end")
+        check(keys(action) == confirmed,
+              f"si llega {name}, queda el keyframe del Host")
+
+    rig, action, other = setup()
+    applier = live_sync.ClientPoseApplier()
+    send(applier, "start")
+    send(applier, "update")
+    rig.animation_data.action = other
+    rig.animation_data.action_slot = other.slots[0]
+    send(applier, "update", 7.0)
+    check(keys(action) == before,
+          "si el rig cambia de Action, se quita de la anterior")
+    check((30.0, 7.0) in keys(other)[path, 0], "y pasa a la nueva")
+    send(applier, "end")
+    check(keys(other) == before, "de donde tambien se quita al terminar")
+
+    rig, action, other = setup()
+    rig.animation_data.action = None
+    applier = live_sync.ClientPoseApplier()
+    send(applier, "start")
+    send(applier, "update")
+    rig.animation_data.action = action
+    rig.animation_data.action_slot = action.slots[0]
+    send(applier, "end")
+    check(rig.animation_data.action == action and keys(action) == before,
+          "si el rig recibe una Action durante el arrastre, la conserva")
+    check(not [a for a in bpy.data.actions if a.name.startswith("TL_")],
+          "sin dejar la Action temporal")
+    purge_actions(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1611,10 +1951,12 @@ def main():
     addon_utils.enable(PACKAGE_NAME, default_set=True, persistent=True)
     if not hasattr(bpy.types.ID, "uuid"):
         bpy.types.ID.uuid = bpy.props.StringProperty(name="UUID", default="")
+    from multi_user import live_sync
     from multi_user.bl_types import (bl_action, bl_image, bl_mesh,
                                      dump_anything)
     from multi_user.bl_types.bl_action import BlAction
     from multi_user.bl_types.bl_armature import BlArmature
+    from multi_user.bl_types.bl_curve import BlCurve
     from multi_user.bl_types.bl_material import BlMaterial
     from multi_user.bl_types.bl_mesh import BlMesh
     from multi_user.bl_types.bl_node_group import BlNodeGroup
@@ -1644,6 +1986,11 @@ def main():
         dumped_values(bpy, dump_anything, bl_mesh)
         changed_images(bpy, bl_image, workdir)
         frame_changes(bpy)
+        bone_display(bpy, BlObject)
+        bezier_handles(bpy, BlCurve)
+        curve_switches(bpy, BlAction, BlObject)
+        finished_transform(live_sync)
+        overlay_keys(bpy, BlAction, BlObject, live_sync)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")

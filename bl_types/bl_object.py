@@ -253,7 +253,8 @@ def load_pose(target_bone, data):
 
     dumper = Dumper()
     dumper.include_filter = [
-        key for key in data if key not in ("constraints", "custom_properties")]
+        key for key in data if key not in (
+            "constraints", "custom_properties", "custom_shape_transform")]
     current = dumper.dump(target_bone)
     changed = {
         key: data[key] for key in dumper.include_filter
@@ -261,6 +262,13 @@ def load_pose(target_bone, data):
     }
     if changed:
         Loader().load(target_bone, changed)
+
+    # Absent from the session snapshots (.db) saved before P5-06.
+    if 'custom_shape_transform' in data:
+        override = target_bone.id_data.pose.bones.get(
+            data['custom_shape_transform'])
+        if target_bone.custom_shape_transform != override:
+            target_bone.custom_shape_transform = override
 
 
 def find_data_from_name(name=None):
@@ -1215,6 +1223,12 @@ class BlObject(ReplicatedDatablock):
                     "custom_shape",
                     "use_custom_shape_bone_size",
                     "custom_shape_scale_xyz",
+                    "custom_shape_translation",
+                    "custom_shape_rotation_euler",
+                    "custom_shape_wire_width",
+                    "use_transform_at_custom_shape",
+                    "use_transform_around_custom_shape",
+                    "hide",
                     # DD-48 (PRE-02) grupo F: bloque IK (pose)
                     "lock_ik_x",
                     "lock_ik_y",
@@ -1242,6 +1256,10 @@ class BlObject(ReplicatedDatablock):
                     rotation,
                 ]
                 bones[bone.name] = dumper.dump(bone)
+
+                override = bone.custom_shape_transform
+                bones[bone.name]["custom_shape_transform"] = (
+                    override.name if override else "")
 
                 # DD-48 enmienda B: pila completa de constraints de pose (lista con
                 # type + datos), no el dict del Dumper generico (que no se reconstruia).

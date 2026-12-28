@@ -72,9 +72,8 @@ RESOLVING = "RESOLVING"
 
 # Blender exposes a running operator under several different names depending on
 # where you look: the dotted bl_idname ("transform.rotate"), the RNA identifier
-# ("TRANSFORM_OT_rotate") and the Python class name. Which one an entry of
-# wm.operators answers to is not stable across versions, so all forms are
-# listed and all of them are checked.
+# ("TRANSFORM_OT_rotate") and the Python class name. Which one it answers to is
+# not stable across versions, so all forms are listed and all are checked.
 TRANSFORM_OPERATORS = frozenset({
     "transform.rotate",
     "transform.translate",
@@ -93,8 +92,7 @@ TRANSFORM_OPERATORS = frozenset({
 })
 
 # How long an in-progress transform may produce no motion before it is treated
-# as finished. wm.operators is an accumulative history, so the matched entry
-# can outlive the drag; real motion is what proves it is still running.
+# as finished.
 TRANSFORM_IDLE_TIMEOUT = 1.0
 
 # How often an open stream re-sends the pose while nothing is changing. "start"
@@ -104,7 +102,7 @@ TRANSFORM_IDLE_TIMEOUT = 1.0
 # this is the safety net for a re-send that was missed while idle.
 HEARTBEAT_INTERVAL = 0.1
 
-# Set once wm.operators has proven unreadable, so the warning is emitted a
+# Set once modal_operators has proven unreadable, so the warning is emitted a
 # single time instead of on every one of the 60 ticks per second.
 _operator_stack_error_reported = False
 
@@ -132,9 +130,14 @@ def interactive_transform_active():
     commit+push cannot keep up at 60 Hz, and pushing intermediate poses makes
     viewers apply them through porcelain, which rebuilds the Action and wipes
     the temporary keyframe overlay the live channel just wrote.
+
+    wm.operators cannot tell: it lists the operators that have finished, so a
+    transform is only there once it ends, and it stays last until another
+    operator is added. Nothing was sent all that time.
     """
     try:
-        operators = bpy.context.window_manager.operators
+        running = [op for window in bpy.context.window_manager.windows
+                   for op in window.modal_operators]
     except (AttributeError, ReferenceError) as e:
         # Returning None here is indistinguishable from "no transform is
         # running", so an unreadable operator stack used to look exactly like
@@ -144,29 +147,21 @@ def interactive_transform_active():
         if not _operator_stack_error_reported:
             _operator_stack_error_reported = True
             logging.warning(
-                f"Live Sync: cannot read wm.operators ({e!r}); interactive "
+                f"Live Sync: cannot read modal_operators ({e!r}); interactive "
                 f"transforms will not be detected and poses will not stream")
         return None
 
-    if not operators:
-        return None
-
-    # Only the top of the stack can still be running. wm.operators accumulates
-    # finished operators: one real session held ~45 entries, including twenty
-    # completed SessionToggleLiveSync invocations and a transform that had
-    # ended long before. Scanning all of them reports a finished drag as still
-    # in progress, which would suppress porcelain pushes indefinitely.
-    op = operators[-1]
-    for identity in _operator_identities(op):
-        if identity in TRANSFORM_OPERATORS:
-            return op
+    for op in running:
+        for identity in _operator_identities(op):
+            if identity in TRANSFORM_OPERATORS:
+                return op
     return None
 
 
 def _operator_identities(op):
     """Yield every name Blender may expose for a running operator.
 
-    An entry of wm.operators answers to its dotted bl_idname, to its RNA
+    A running operator answers to its dotted bl_idname, to its RNA
     identifier and to its Python class name. Which attribute is actually
     populated varies with the operator and the Blender version, so all three
     are offered to the caller instead of guessing one.
@@ -524,11 +519,8 @@ class HostPoseStreamer:
             self._finish(broadcaster)
 
         # Suppressing porcelain (README 7.8) is a strictly narrower condition
-        # than streaming. A bone that is merely selected must not block an
-        # armed toggle, and neither must a transform operator left on
-        # wm.operators after the drag ended - that stack keeps finished
-        # entries, so _motion_stalled() is what tells a live drag from a
-        # leftover.
+        # than streaming: a bone that is merely selected must not block an
+        # armed toggle.
         self.transform_active = (
             self.state == INTERACTING
             and transform is not None
@@ -763,11 +755,7 @@ class HostPoseStreamer:
             if not changed and not heartbeat:
                 continue
             if changed:
-                # Real motion is the only trustworthy proof that the drag is
-                # still going, since a finished transform lingers on
-                # wm.operators. A heartbeat re-send is deliberately NOT counted
-                # as motion: doing so would keep transform_active true forever
-                # and block every armed porcelain push.
+                # A heartbeat re-send is deliberately NOT counted as motion.
                 self._last_motion = now
             record["sent"] = payload
             self._last_broadcast = now
@@ -960,6 +948,8 @@ class _BoneEdit:
         self.backups = {}
         # (data_path, array_index) for curves we had to add to the Action.
         self.created_curves = []
+        # (Action, slot handle) the keyframes were written into.
+        self.target = None
         self.direct_matrix = None  # legacy (E-09); D-60 no longer drives bones
         # D-60: armature uuid whose temporary Action this edit writes into,
         # or None when the edit uses the armature's own governing Action.
@@ -1035,6 +1025,35 @@ class ClientPoseApplier:
             return None
         return animation_data.action
 
+    @staticmethod
+    def _target(armature):
+        """The Action and the slot that animate the armature now, or None."""
+        animation_data = armature.animation_data
+        if animation_data is None or animation_data.action is None:
+            return None
+        slot = getattr(animation_data, "action_slot", None)
+        return animation_data.action, slot.handle if slot else None
+
+    @classmethod
+    def _written_fcurves(cls, edit):
+        """The F-Curves that hold the overlay, or None if they are gone.
+
+        The Host may have given the armature another Action since then.
+        """
+        action = cls._get_action(edit.armature)
+        if edit.target is None or edit.target == cls._target(edit.armature):
+            return (None if action is None
+                    else _fcurve_container(action, edit.armature))
+        action, handle = edit.target
+        if bpy.app.version < (5, 0, 0):
+            return action.fcurves
+        for slot in action.slots:
+            if slot.handle == handle:
+                from bpy_extras import anim_utils
+                bag = anim_utils.action_get_channelbag_for_slot(action, slot)
+                return bag.fcurves if bag else None
+        return None
+
     # -- D-60 temporary Action ------------------------------------------ #
 
     def _ensure_temp_action(self, edit, armature, armature_uuid):
@@ -1108,7 +1127,9 @@ class ClientPoseApplier:
             armature = None
         if armature is not None:
             animation_data = armature.animation_data
-            if animation_data is not None and restore:
+            # The Host may have assigned another Action in the meantime.
+            if (animation_data is not None and restore
+                    and animation_data.action == record["action"]):
                 animation_data.action = record["original_action"]
                 # Blender rejects assigning a slot when no Action is assigned
                 # ("Cannot set slot without an assigned Action"). Only restore
@@ -1221,9 +1242,10 @@ class ClientPoseApplier:
         if not message.get("matrix_basis") and message.get("rotation") is None:
             return
 
-        if frame != edit.frame:
-            # Host scrubbed mid-edit: move the overlay to the new frame and
-            # put the previous one back exactly as it was.
+        if frame != edit.frame or edit.target not in (
+                None, self._target(armature)):
+            # Host scrubbed mid-edit, or changed the Action: move the overlay
+            # there and put the previous one back exactly as it was.
             self._restore(edit)
             edit.frame = frame
             edit.backups.clear()
@@ -1343,6 +1365,7 @@ class ClientPoseApplier:
         if fcurves is None:
             return
 
+        edit.target = self._target(edit.armature)
         prefix = edit.data_path_prefix
         rot_path = _rotation_data_path(bone.rotation_mode)
         location, rot_values, scale = self._channel_values(bone, message)
@@ -1434,14 +1457,9 @@ class ClientPoseApplier:
                 pass
             edit.direct_matrix = None
 
-        action = None
-        fcurves = None
         try:
-            action = self._get_action(edit.armature)
-            if action is not None:
-                fcurves = _fcurve_container(action, edit.armature)
+            fcurves = self._written_fcurves(edit)
         except ReferenceError:
-            action = None
             fcurves = None
 
         if fcurves is not None:
@@ -1482,6 +1500,7 @@ class ClientPoseApplier:
 
         edit.created_curves.clear()
         edit.backups.clear()
+        edit.target = None
         self._release_temp_action(edit)
 
     # -- teardown --------------------------------------------------------- #
@@ -1498,8 +1517,9 @@ class ClientPoseApplier:
         self._armature_cache.clear()
         self.state = IDLE
 
-    def invalidate_overlays(self, reason: str):
-        """Drop every overlay WITHOUT restoring it.
+    def invalidate_overlays(self, reason: str, actions=None):
+        """Drop overlays WITHOUT restoring them: those written into one of the
+        given Actions (a set of uuids), or all of them.
 
         BlAction.load removes all of an Action's slots and rebuilds them, so the
         moment an apply lands, every fcurve wrapper and backed-up value an
@@ -1511,6 +1531,9 @@ class ClientPoseApplier:
         Nothing is lost by dropping: the Host re-sends the pose within one
         heartbeat, so the overlay is rebuilt from live data in a fraction of a
         second.
+
+        The overlays written into other Actions are kept. Their keyframes are
+        still there, and only the overlay knows how to remove them.
         """
         # D-60: temporary Actions are dropped without restoring the previous
         # Action/slot: the durable apply has already replaced the animation,
@@ -1519,15 +1542,30 @@ class ClientPoseApplier:
             self._discard_temp_record(record, restore=False)
         self._temp_actions.clear()
 
-        if not self._edits:
+        dropped = [key for key, edit in self._edits.items()
+                   if actions is None or self._written_in(edit, actions)]
+        if not dropped:
             return
         logging.info(
-            f"Live Sync: dropping {len(self._edits)} overlay(s) without "
+            f"Live Sync: dropping {len(dropped)} overlay(s) without "
             f"restoring them: {reason}")
-        self._edits.clear()
+        for key in dropped:
+            del self._edits[key]
         self._armature_cache.clear()
-        self._ended.clear()
-        self.state = IDLE
+        if not self._edits:
+            self._ended.clear()
+            self.state = IDLE
+
+    @staticmethod
+    def _written_in(edit, actions) -> bool:
+        if edit.temp_uuid is not None:
+            return True
+        if edit.target is None:
+            return False
+        try:
+            return edit.target[0].uuid in actions
+        except ReferenceError:
+            return True
 
     # -- helpers ---------------------------------------------------------- #
 
@@ -1909,7 +1947,8 @@ class ClientObjectApplier(ClientPoseApplier):
         frame = int(message.get("frame", edit.frame))
         if not message.get("matrix_basis") and message.get("rotation") is None:
             return
-        if frame != edit.frame:
+        if frame != edit.frame or edit.target not in (
+                None, self._target(obj)):
             self._restore(edit)
             edit.frame = frame
             edit.backups.clear()
@@ -1952,6 +1991,7 @@ class ClientObjectApplier(ClientPoseApplier):
         if fcurves is None:
             return
 
+        edit.target = self._target(edit.armature)
         rot_path = _rotation_data_path(obj.rotation_mode)
         location, rot_values, scale = self._channel_values(obj, message)
         channels = [
@@ -2202,8 +2242,8 @@ def is_streaming() -> bool:
         Covers BOTH pose bones and object transforms (D-57): handlers consults
         this to suppress porcelain commits during an interactive G/R/S, so an
         object drag must report streaming too (VP-19: zero commits per frame).
-        More reliable than pose_stream_active() because it does not depend on
-        detecting the modal operator in wm.operators, which is unreliable.
+        Unlike pose_stream_active(), it does not depend on detecting the
+        modal operator.
         """
         return (engine.streamer.state == INTERACTING
                 or engine.object_streamer.state == INTERACTING)
@@ -2223,25 +2263,22 @@ def pose_stream_active():
     viewers see timeline scrubs, and treating a mere selection as an active
     transform would block every armed toggle for as long as the user has a
     bone selected.
-
-    It also must not scan wm.operators here - that stack accumulates finished
-    operators, so a drag that ended minutes ago would otherwise be reported as
-    still running and suppress porcelain pushes indefinitely.
     """
     return engine.streamer.transform_active
 
 
 
-def invalidate_overlays(reason: str):
-    """Drop the viewer's temporary keyframes without restoring them.
+def invalidate_overlays(reason: str, actions=None):
+    """Drop the viewer's temporary keyframes in those Actions (uuids), or in
+    all of them, without restoring them.
 
     Called by timers.ApplyTimer after an Action is reloaded: the reload rebuilds
     every slot, so the overlay's fcurve wrappers and backed-up values are dead
     and restoring them would overwrite the data that was just applied.
     """
-    engine.applier.invalidate_overlays(reason)
+    engine.applier.invalidate_overlays(reason, actions)
     # D-57: object overlays die on a durable apply too (object Action reload).
-    engine.object_applier.invalidate_overlays(reason)
+    engine.object_applier.invalidate_overlays(reason, actions)
 
 
 def shutdown():

@@ -171,6 +171,15 @@ class ApplyTimer(Timer):
         self._applied_data[uuid] = node_ref.data
         return node_ref
 
+    @staticmethod
+    def _received_actions(uuid) -> set:
+        """Actions with new data that applying this node will load, because it
+        depends on them."""
+        graph = session.repository.graph
+        return {dep for dep in graph.rbfs_from(uuid)
+                if is_action_node(graph.get(dep))
+                and graph.get(dep).state == FETCHED}
+
     def execute(self):
         if session and session.state == STATE_ACTIVE:
             for node in session.repository.graph.keys():
@@ -187,6 +196,7 @@ class ApplyTimer(Timer):
                         # reloading identical data.
                         node_ref.state = UP
                         continue
+                    reloaded_actions = self._received_actions(node)
                     try:
                         shared_data.session.applied_updates.append(node)
                         porcelain.apply(session.repository, node)
@@ -210,16 +220,17 @@ class ApplyTimer(Timer):
                         # recognised as having nothing new.
                         self._applied_data[node] = node_ref.data
                         impl = session.repository.rdp.get_implementation(node_ref.instance)
-                        reloaded_action = is_action_node(node_ref)
                         if impl.bl_reload_parent:
                             for parent in session.repository.graph.get_parents(node):
                                 logging.debug("Refresh parent {node}")
+                                reloaded_actions |= self._received_actions(
+                                    parent.uuid)
                                 self._force_apply(parent.uuid)
                         if hasattr(impl, 'bl_reload_child') and impl.bl_reload_child:
                             for dep in node_ref.dependencies:
                                 if is_action_node(self._force_apply(dep)):
-                                    reloaded_action = True
-                        if reloaded_action:
+                                    reloaded_actions.add(dep)
+                        if reloaded_actions:
                             # BlAction.load removed and rebuilt every slot, so
                             # any live pose overlay is holding dead fcurve
                             # wrappers and stale backed-up values. Letting it
@@ -228,7 +239,8 @@ class ApplyTimer(Timer):
                             # disappeared on the viewer. The Host re-sends the
                             # pose within one heartbeat, so nothing is lost.
                             live_sync.invalidate_overlays(
-                                f"Action reloaded by the apply of {node}")
+                                f"Action reloaded by the apply of {node}",
+                                reloaded_actions)
 
 
 class AnnotationUpdates(Timer):

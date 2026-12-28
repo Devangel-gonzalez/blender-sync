@@ -31,8 +31,9 @@ from .bl_action import (
 
 
 SPLINE_BEZIER_POINT = [
-    # "handle_left_type",
-    # "handle_right_type",
+    # Before the handles, which follow from the type unless it is FREE.
+    "handle_left_type",
+    "handle_right_type",
     "handle_left",
     "co",
     "handle_right",
@@ -167,7 +168,10 @@ class BlCurve(ReplicatedDatablock):
                 np_load_collection(
                     spline['bezier_points'],
                     bezier_points,
-                    SPLINE_BEZIER_POINT)
+                    # The session snapshots (.db) saved before P5-06 do not
+                    # have the types of the handles.
+                    [name for name in SPLINE_BEZIER_POINT
+                     if name in spline['bezier_points']])
 
             if new_spline.type in ['POLY', 'NURBS']:
                 points = new_spline.points

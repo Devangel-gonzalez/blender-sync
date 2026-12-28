@@ -48,6 +48,10 @@ MODIFIER_UI = ('active', 'is_valid')
 # Not compared. Curve modifiers of old files have no name, and Blender gives
 # them one, in the interface language, when they are loaded.
 CURVE_IGNORE = ('name', 'group')
+
+# Absent from the session snapshots (.db) saved before P5-04 (auto_smoothing)
+# and P5-06 (the others).
+CURVE_SETTINGS = ('auto_smoothing', 'extrapolation', 'mute')
 DRIVER_IGNORE = ('name', 'is_fallback_used')
 
 
@@ -174,6 +178,8 @@ def dump_fcurve(fcurve: bpy.types.FCurve, use_numpy: bool = True) -> dict:
         "data_path": fcurve.data_path,
         "dumped_array_index": fcurve.array_index,
         "auto_smoothing": fcurve.auto_smoothing,
+        "extrapolation": fcurve.extrapolation,
+        "mute": fcurve.mute,
         "use_numpy": use_numpy
     }
 
@@ -204,6 +210,23 @@ def dump_fcurve(fcurve: bpy.types.FCurve, use_numpy: bool = True) -> dict:
     return fcurve_data
 
 
+def drop_stale_curves(fcurves, dumped_fcurves: list):
+    """Remove the curves that the dump does not carry.
+
+    The dump is the whole truth. load_fcurve only clears the points of curves
+    that appear in the dump, so a curve the pose overlay had to invent -
+    location and scale when the Host only keyed rotation - would survive the
+    reload. invalidate_overlays then drops the overlay bookkeeping without
+    restoring, orphaning that temporary keyframe in the viewer's action, which
+    reads exactly as a keyframe the viewer had confirmed.
+    """
+    dumped_keys = {(fc["data_path"], fc["dumped_array_index"])
+                   for fc in dumped_fcurves}
+    for curve in list(fcurves):
+        if (curve.data_path, curve.array_index) not in dumped_keys:
+            fcurves.remove(curve)
+
+
 def load_fcurve(fcurve_data, fcurve):
     """ Load a dumped fcurve
 
@@ -215,9 +238,9 @@ def load_fcurve(fcurve_data, fcurve):
     use_numpy = fcurve_data.get('use_numpy')
     keyframe_points = fcurve.keyframe_points
 
-    # Absent from the session snapshots (.db) saved before P5-04.
-    if 'auto_smoothing' in fcurve_data:
-        fcurve.auto_smoothing = fcurve_data['auto_smoothing']
+    for setting in CURVE_SETTINGS:
+        if setting in fcurve_data:
+            setattr(fcurve, setting, fcurve_data[setting])
     load_fcurve_modifiers(fcurve_data.get('modifiers', []), fcurve)
 
     # Remove all keyframe points
@@ -265,9 +288,8 @@ def load_fcurve(fcurve_data, fcurve):
 
 def fcurve_holds(fcurve_data, fcurve) -> bool:
     """Whether the curve already is what load_fcurve would make of it."""
-    ignore = CURVE_IGNORE
-    if 'auto_smoothing' not in fcurve_data:
-        ignore += ('auto_smoothing',)
+    ignore = CURVE_IGNORE + tuple(
+        setting for setting in CURVE_SETTINGS if setting not in fcurve_data)
     return holds(
         lambda: dump_fcurve(fcurve, use_numpy=fcurve_data.get('use_numpy')),
         fcurve_data, ignore)
@@ -544,23 +566,7 @@ class BlAction(ReplicatedDatablock):
                     if not fcurve_holds(dumped_fcurve, fcurve):
                         load_fcurve(dumped_fcurve, fcurve)
 
-                # The dump is the whole truth for this slot, so drop curves it
-                # does not carry. load_fcurve only clears the points of curves
-                # that appear in the dump, and reusing the slot instead of
-                # tearing it down means a curve the pose overlay had to invent -
-                # location and scale when the Host only keyed rotation - would
-                # survive the reload. invalidate_overlays then drops the overlay
-                # bookkeeping without restoring, orphaning that temporary
-                # keyframe in the viewer's action, which reads exactly as a
-                # keyframe the viewer had confirmed.
-                dumped_keys = {
-                    (fc["data_path"], fc["dumped_array_index"])
-                    for fc in slot["fcurves"]
-                }
-                for stale_curve in list(channelbag.fcurves):
-                    if (stale_curve.data_path,
-                            stale_curve.array_index) not in dumped_keys:
-                        channelbag.fcurves.remove(stale_curve)
+                drop_stale_curves(channelbag.fcurves, slot["fcurves"])
             else:
                 for dumped_fcurve in data["fcurves"]:
                     dumped_data_path = dumped_fcurve["data_path"]
@@ -580,6 +586,8 @@ class BlAction(ReplicatedDatablock):
 
                     if not fcurve_holds(dumped_fcurve, fcurve):
                         load_fcurve(dumped_fcurve, fcurve)
+
+                drop_stale_curves(datablock.fcurves, data["fcurves"])
 
         # Drop only the slots the incoming data no longer carries. Skipped when
         # the payload holds no slot information at all - a pre-5.0 dump keeps
