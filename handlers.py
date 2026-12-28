@@ -16,6 +16,7 @@
 # ##### END GPL LICENSE BLOCK #####
 
 import logging
+import time
 
 import bpy
 from bpy.app.handlers import persistent
@@ -41,6 +42,17 @@ _stream_action_cache = {}
 
 # Turn of the external file read in full, see update_external_dependencies
 _external_turn = 0
+
+# Seconds without a frame change before sending what the changes reported.
+FRAME_SETTLE_TIME = 0.2
+# Seconds that each step of that send may take before letting Blender redraw.
+DEFERRED_STEP_TIME = 0.02
+# Frame each scene was last evaluated at. Missing: not known, see track_frame.
+_evaluated_frames = {}
+# uuids reported by the frame changes that are still to be sent, as dict keys.
+_deferred = {}
+_deferred_scene_graph = False
+_last_frame_change = 0.0
 
 
 def sanitize_deps_graph(remove_nodes: bool = False):
@@ -171,7 +183,6 @@ def on_scene_update(scene):
     # ==========================================
     # Solo bloquear TODO si hay un arrastre interactivo real detectado
     dragging = live_sync.interactive_transform_active() is not None
-    streaming = live_sync.is_streaming()
     
     if dragging:
         return
@@ -239,121 +250,221 @@ def on_scene_update(scene):
             if not local_uuids:
                 return
 
-        # Resolved once per batch
-        host_peer = live_sync.is_host()
+        scene_graph_changed = any(
+            getattr(u.id, "uuid", None)
+            and isinstance(u.id, (bpy.types.Scene, bpy.types.Collection))
+            for u in dependency_updates)
 
-        # Main processing loop
-        for update in reversed(dependency_updates):
-            update_uuid = getattr(update.id.original, 'uuid', None)
-            if update_uuid:
-                if update_uuid in distant_uuids:
-                    continue
-    
-                node = session.repository.graph.get(update_uuid)
-                if not node:
-                    continue
-                    
-                if can_publish(node, session.repository.username, host_peer):
-                    logging.debug(f"Evaluate {update.id.name}")
-                    
+        if frame_changed(scene):
+            if live_sync.is_host():
+                defer(local_uuids, scene_graph_changed)
+            return
 
-                    # ==========================================
-                    # FILTRO SELECTIVO POR TIPO DE DATABLOCK
-                    # ==========================================
-                    original_obj = update.id.original
+        publish([u.id.original for u in reversed(dependency_updates)],
+                distant_uuids)
+        publish_scene_graph(scene_graph_changed)
 
-                    if streaming:
-                        # Durante streaming activo:
-                        # - BLOQUEAR commits de Armaduras y Objects (rendimiento)
-                        # - PERMITIR commits de Actions (keyframes)
-                        obj_type = getattr(original_obj, 'type', None)
-                        is_action = isinstance(original_obj, bpy.types.Action)
-                        is_armature = obj_type == 'ARMATURE' or isinstance(original_obj, bpy.types.Armature)
-                        is_object = isinstance(original_obj, bpy.types.Object)
 
-                        if is_armature or is_object:
-                            # Suppress per-frame object commits while streaming
-                            # (performance), BUT publish when the object's Action
-                            # reference OR its governing slot changes, or when the
-                            # Action is not yet a node in the graph. Covers:
-                            #  - B: first real keyframe creates a new Action;
-                            #  - C: existing Action with action_slot=None gets its
-                            #    first slot / first keyframes (reference unchanged).
-                            # Without this the new/updated Action never reaches
-                            # viewers until pose mode ends (OBS-F1D-01 / VP-23 B,C).
-                            ad = getattr(original_obj, 'animation_data', None)
-                            cur = getattr(ad, 'action', None) if ad is not None else None
-                            if cur is None:
-                                # No Action: nothing to hand off (scenario A).
-                                continue
-                            cur_uuid = getattr(cur, 'uuid', None)
-                            slot_handle = getattr(ad, 'action_slot_handle', None)
-                            key = (cur_uuid, slot_handle)
-                            unregistered = bool(cur_uuid) and \
-                                session.repository.graph.get(cur_uuid) is None
-                            if _stream_action_cache.get(update_uuid) == key and not unregistered:
-                                logging.debug(
-                                    f"Live Sync: skipping commit for "
-                                    f"{'armature' if is_armature else 'object'} "
-                                    f"'{getattr(original_obj, 'name', '?')}' "
-                                    f"while streaming (Action/slot unchanged)")
-                                continue
-                            _stream_action_cache[update_uuid] = key
-                            logging.info(
-                                f"Live Sync: Action reference/slot changed on "
-                                f"'{getattr(original_obj, 'name', '?')}' while "
-                                f"streaming; publishing object + Action deps")
-                            try:
-                                porcelain.commit(session.repository, node.uuid)
-                                porcelain.push(session.repository, 'origin', node.uuid)
-                                push_animation_dependencies(node)
-                            except ReferenceError:
-                                logging.debug(f"Reference error {node.uuid}")
-                            except ContextError as e:
-                                logging.debug(e)
-                            except Exception as e:
-                                logging.error(e)
+def publish(datablocks, distant_uuids=()):
+    """Commit and push the given datablocks, if they changed."""
+    # Resolved once per batch
+    host_peer = live_sync.is_host()
+    streaming = live_sync.is_streaming()
+
+    # Main processing loop
+    for original_obj in datablocks:
+        update_uuid = getattr(original_obj, 'uuid', None)
+        if update_uuid:
+            if update_uuid in distant_uuids:
+                continue
+
+            node = session.repository.graph.get(update_uuid)
+            if not node:
+                continue
+
+            if can_publish(node, session.repository.username, host_peer):
+                logging.debug(f"Evaluate {original_obj.name}")
+
+                # ==========================================
+                # FILTRO SELECTIVO POR TIPO DE DATABLOCK
+                # ==========================================
+                if streaming:
+                    # Durante streaming activo:
+                    # - BLOQUEAR commits de Armaduras y Objects (rendimiento)
+                    # - PERMITIR commits de Actions (keyframes)
+                    obj_type = getattr(original_obj, 'type', None)
+                    is_action = isinstance(original_obj, bpy.types.Action)
+                    is_armature = obj_type == 'ARMATURE' or isinstance(original_obj, bpy.types.Armature)
+                    is_object = isinstance(original_obj, bpy.types.Object)
+
+                    if is_armature or is_object:
+                        # Suppress per-frame object commits while streaming
+                        # (performance), BUT publish when the object's Action
+                        # reference OR its governing slot changes, or when the
+                        # Action is not yet a node in the graph. Covers:
+                        #  - B: first real keyframe creates a new Action;
+                        #  - C: existing Action with action_slot=None gets its
+                        #    first slot / first keyframes (reference unchanged).
+                        # Without this the new/updated Action never reaches
+                        # viewers until pose mode ends (OBS-F1D-01 / VP-23 B,C).
+                        ad = getattr(original_obj, 'animation_data', None)
+                        cur = getattr(ad, 'action', None) if ad is not None else None
+                        if cur is None:
+                            # No Action: nothing to hand off (scenario A).
                             continue
-
-                    # ==========================================
-
-                    if node.state == UP:
+                        cur_uuid = getattr(cur, 'uuid', None)
+                        slot_handle = getattr(ad, 'action_slot_handle', None)
+                        key = (cur_uuid, slot_handle)
+                        unregistered = bool(cur_uuid) and \
+                            session.repository.graph.get(cur_uuid) is None
+                        if _stream_action_cache.get(update_uuid) == key and not unregistered:
+                            logging.debug(
+                                f"Live Sync: skipping commit for "
+                                f"{'armature' if is_armature else 'object'} "
+                                f"'{getattr(original_obj, 'name', '?')}' "
+                                f"while streaming (Action/slot unchanged)")
+                            continue
+                        _stream_action_cache[update_uuid] = key
+                        logging.info(
+                            f"Live Sync: Action reference/slot changed on "
+                            f"'{getattr(original_obj, 'name', '?')}' while "
+                            f"streaming; publishing object + Action deps")
                         try:
-                            state_before = node.state
                             porcelain.commit(session.repository, node.uuid)
-                            if node.state != state_before:
-                                logging.info(
-                                    f"Live Sync: committed "
-                                    f"{(node.data or {}).get('type_id')} "
-                                    f"{node.uuid} "
-                                    f"(state {state_before} -> {node.state})")
-                            porcelain.push(session.repository,
-                                           'origin', node.uuid)
+                            porcelain.push(session.repository, 'origin', node.uuid)
+                            push_animation_dependencies(node)
                         except ReferenceError:
                             logging.debug(f"Reference error {node.uuid}")
                         except ContextError as e:
                             logging.debug(e)
                         except Exception as e:
                             logging.error(e)
-                else:
-                    continue
-            elif isinstance(update.id, bpy.types.Scene):
-                if host_peer:
-                    scene = bpy.data.scenes.get(update.id.name)
-                    scn_uuid = porcelain.add(session.repository, scene)
-                    porcelain.commit(session.repository, scn_uuid)
-                    porcelain.push(session.repository, 'origin', scn_uuid)
+                        continue
 
-        scene_graph_changed = [
-            u for u in reversed(dependency_updates)
-            if getattr(u.id, "uuid", None)
-            and isinstance(u.id, (bpy.types.Scene, bpy.types.Collection))
-        ]
-        if scene_graph_changed:
-            porcelain.purge_orphan_nodes(session.repository)
+                # ==========================================
 
-        if host_peer:
-            update_external_dependencies()
+                if node.state == UP:
+                    try:
+                        state_before = node.state
+                        porcelain.commit(session.repository, node.uuid)
+                        if node.state != state_before:
+                            logging.info(
+                                f"Live Sync: committed "
+                                f"{(node.data or {}).get('type_id')} "
+                                f"{node.uuid} "
+                                f"(state {state_before} -> {node.state})")
+                        porcelain.push(session.repository,
+                                       'origin', node.uuid)
+                    except ReferenceError:
+                        logging.debug(f"Reference error {node.uuid}")
+                    except ContextError as e:
+                        logging.debug(e)
+                    except Exception as e:
+                        logging.error(e)
+            else:
+                continue
+        elif isinstance(original_obj, bpy.types.Scene):
+            if host_peer:
+                scene = bpy.data.scenes.get(original_obj.name)
+                scn_uuid = porcelain.add(session.repository, scene)
+                porcelain.commit(session.repository, scn_uuid)
+                porcelain.push(session.repository, 'origin', scn_uuid)
+
+
+def publish_scene_graph(scene_graph_changed: bool):
+    """Drop the nodes that nothing uses any more and send the changed files."""
+    if scene_graph_changed:
+        porcelain.purge_orphan_nodes(session.repository)
+
+    if live_sync.is_host():
+        update_external_dependencies()
+
+
+def frame_changed(scene) -> bool:
+    """Whether the update being handled comes from a change of frame."""
+    global _last_frame_change
+    frame = scene.frame_current_final
+    known = _evaluated_frames.get(scene.name, frame)
+    _evaluated_frames[scene.name] = frame
+    if known == frame:
+        return False
+    _last_frame_change = time.monotonic()
+    return True
+
+
+@persistent
+def track_frame(scene, *_):
+    """Playback, and scripts that set the frame, only call frame_change_post.
+    Without this, the next edit would pass for a change of frame."""
+    _evaluated_frames[scene.name] = scene.frame_current_final
+
+
+def defer(uuids, scene_graph_changed: bool):
+    """Leave the datablocks to be sent once the frame stops changing.
+
+    A change of frame reports everything that is animated, and reading all of
+    it takes several times longer than the frame itself. The live channel does
+    not wait: it already sends the selected bones and the frame."""
+    global _deferred_scene_graph
+    _deferred.update(dict.fromkeys(uuids))
+    _deferred_scene_graph |= scene_graph_changed
+    if not bpy.app.timers.is_registered(publish_deferred):
+        bpy.app.timers.register(
+            publish_deferred, first_interval=FRAME_SETTLE_TIME)
+
+
+def publish_deferred():
+    """Timer: send what the changes of frame left pending, in short steps."""
+    global _deferred_scene_graph
+    if not session or session.state != STATE_ACTIVE:
+        forget_deferred()
+        return None
+
+    remaining = _last_frame_change + FRAME_SETTLE_TIME - time.monotonic()
+    if remaining > 0:
+        return remaining
+    if live_sync.interactive_transform_active() is not None:
+        return FRAME_SETTLE_TIME
+
+    start = time.monotonic()
+    while _deferred:
+        uuid, _ = _deferred.popitem()
+        node = session.repository.graph.get(uuid)
+        try:
+            if node and node.instance and not only_animated(node):
+                publish([node.instance])
+        except ReferenceError:
+            logging.debug(f"Reference error {uuid}")
+        if time.monotonic() - start > DEFERRED_STEP_TIME:
+            return 0.0
+
+    changed, _deferred_scene_graph = _deferred_scene_graph, False
+    publish_scene_graph(changed)
+    return None
+
+
+def forget_deferred():
+    global _deferred_scene_graph
+    _deferred.clear()
+    _deferred_scene_graph = False
+
+
+def only_animated(node) -> bool:
+    """Whether the frame is all that changed in an object, as far as it can be
+    told without reading it whole: weights and poses take long to read.
+
+    The peers have the same animation, so they do not need its result. An edit
+    of the object was already sent when it was made."""
+    obj = node.instance
+    if not isinstance(obj, bpy.types.Object):
+        return False
+    animation = obj.animation_data
+    if animation and (animation.action or animation.nla_tracks
+                      or animation.drivers):
+        return True
+    transforms = (node.data or {}).get('transforms') or {}
+    return transforms.get('matrix_basis') == [
+        list(row) for row in obj.matrix_basis]
 
 
 @persistent
@@ -364,6 +475,9 @@ def resolve_deps_graph(dummy):
     A future solution should be to avoid storing dataclock reference...
 
     """
+    # An undo can move the frame, and what it restores has to be sent.
+    _evaluated_frames.clear()
+
     if session and session.state == STATE_ACTIVE:
         sanitize_deps_graph(remove_nodes=True)
 
@@ -388,6 +502,7 @@ def register():
 
     bpy.app.handlers.load_pre.append(load_pre_handler)
     bpy.app.handlers.frame_change_pre.append(update_client_frame)
+    bpy.app.handlers.frame_change_post.append(track_frame)
 
 
 def unregister():
@@ -396,3 +511,4 @@ def unregister():
 
     bpy.app.handlers.load_pre.remove(load_pre_handler)
     bpy.app.handlers.frame_change_pre.remove(update_client_frame)
+    bpy.app.handlers.frame_change_post.remove(track_frame)

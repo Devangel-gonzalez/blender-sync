@@ -44,6 +44,8 @@ curves and the automatic smoothing of curves arrive as they were.
 P5-05 (DD-47): on the Host, what did not change costs little and is not sent,
 and an edit only sends what changed.
 
+P5-05b (DD-47): a change of frame sends nothing until the frame stops changing.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -1471,6 +1473,137 @@ def changed_images(bpy, bl_image, workdir):
         bpy.data.images.remove(image)
 
 
+def frame_changes(bpy):
+    """A change of frame sends nothing until the frame stops changing."""
+    from types import SimpleNamespace
+
+    from multi_user import handlers, live_sync
+    from replication import porcelain
+    from replication.constants import COMMITED, STATE_ACTIVE, UP
+    section("P5-05b: cambiar de fotograma en el Host")
+    purge_actions(bpy)
+    rig = fresh_rig(bpy)
+    scene = bpy.context.scene
+    scene.uuid = "not-in-the-session"
+    action, curves = action_with_curves(
+        bpy, "host", [('pose.bones["thigh"].location', 0)])
+    rig.animation_data_create().action = action
+    rig.animation_data.action_slot = action.slots[0]
+    mesh = bpy.data.meshes.new("still")
+    still = bpy.data.objects.new("still", mesh)
+    scene.collection.objects.link(still)
+    material = bpy.data.materials.new("mat")
+    mesh.materials.append(material)
+    datablocks = (action, material, still, rig)
+    repository, nodes = host_repository(datablocks)
+    names = dict(zip((node.uuid for node in nodes),
+                     ("action", "material", "still", "rig")))
+    sent, read = [], []
+
+    def push(repo, remote, uuid, force=False):
+        if repo.graph[uuid].state == COMMITED:
+            sent.append(names[uuid])
+            repo.graph[uuid].state = UP
+
+    def commit(repo, uuid):
+        read.append(names[uuid])
+        real_commit(repo, uuid)
+
+    real = (handlers.session, live_sync.is_host, porcelain.push,
+            porcelain.commit, porcelain.purge_orphan_nodes)
+    real_commit = porcelain.commit
+    handlers.session = SimpleNamespace(
+        state=STATE_ACTIVE, repository=repository)
+    live_sync.is_host = lambda: True
+    porcelain.push, porcelain.commit = push, commit
+    porcelain.purge_orphan_nodes = lambda repo: None
+    bpy.app.handlers.depsgraph_update_post.append(handlers.on_scene_update)
+
+    def report(frame=None):
+        """Blender reports every datablock, and the new frame if there is one."""
+        sent.clear(), read.clear()
+        if frame is not None:
+            handlers._evaluated_frames[scene.name] = frame - 1.0
+        for datablock in datablocks:
+            datablock.update_tag()
+        bpy.context.view_layer.update()
+        return sorted(sent)
+
+    def stop():
+        """The frame has stopped long enough: run the timer until it ends."""
+        sent.clear(), read.clear()
+        handlers._last_frame_change -= handlers.FRAME_SETTLE_TIME
+        steps = 0
+        while handlers.publish_deferred() is not None and steps < 50:
+            steps += 1
+        return sorted(sent)
+
+    try:
+        handlers.track_frame(scene)
+        report()
+        check("action" in read, "sin cambio de fotograma se envia al momento")
+
+        here = scene.frame_current_final
+        material.roughness = 0.9
+        curves[0].keyframe_points.insert(33, 5.0)
+        check(report(here) == [] and read == [],
+              f"al cambiar de fotograma no se lee nada: {read}")
+        wait = handlers.publish_deferred()
+        check(0 < wait <= handlers.FRAME_SETTLE_TIME and read == [],
+              "mientras no se detiene, espera")
+        check(stop() == ["action", "material"],
+              f"al detenerse se envia lo que cambio: {sent}")
+        check("rig" not in read and "still" not in read,
+              f"sin leer los objetos que solo se animan: {read}")
+        check(stop() == [] and read == [], "y no se repite")
+
+        still.location.x = 4
+        report(here)
+        check(stop() == ["still"],
+              "un objeto sin animacion que se movio se envia")
+
+        curves[0].keyframe_points.insert(44, 5.0)
+        check(report() == ["action"],
+              "un keyframe despues del scrub se envia al momento")
+
+        handlers._evaluated_frames[scene.name] = here - 7
+        handlers.track_frame(scene)
+        curves[0].keyframe_points.insert(55, 5.0)
+        check(report() == ["action"],
+              "y tambien despues de reproducir la animacion")
+
+        handlers._evaluated_frames[scene.name] = here - 7
+        handlers.resolve_deps_graph(None)
+        still.location.x = 5
+        check("still" in report(), "lo que restaura un deshacer se envia")
+
+        report(here)
+        real_transform = live_sync.interactive_transform_active
+        live_sync.interactive_transform_active = lambda: True
+        stop_now = handlers._last_frame_change
+        handlers._last_frame_change = stop_now - 1
+        read.clear()
+        waits = handlers.publish_deferred()
+        live_sync.interactive_transform_active = real_transform
+        check(waits and read == [], "no se envia en mitad de un arrastre")
+
+        handlers.session.state = 0
+        check(handlers.publish_deferred() is None and not handlers._deferred,
+              "al terminar la sesion se olvida lo pendiente")
+        handlers.session.state = STATE_ACTIVE
+
+        live_sync.is_host = lambda: False
+        report(here)
+        check(not handlers._deferred, "el Cliente no deja nada pendiente")
+    finally:
+        bpy.app.handlers.depsgraph_update_post.remove(handlers.on_scene_update)
+        (handlers.session, live_sync.is_host, porcelain.push,
+         porcelain.commit, porcelain.purge_orphan_nodes) = real
+        handlers._evaluated_frames.clear()
+        scene.uuid = ""
+    purge_actions(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1510,6 +1643,7 @@ def main():
         quick_host(bpy, BlObject, BlAction, BlArmature, BlMaterial)
         dumped_values(bpy, dump_anything, bl_mesh)
         changed_images(bpy, bl_image, workdir)
+        frame_changes(bpy)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")
