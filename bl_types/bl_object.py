@@ -20,7 +20,7 @@ from contextlib import contextmanager
 
 import bpy
 import mathutils
-from deepdiff import Delta, DeepDiff
+from deepdiff import Delta
 from replication.exception import ContextError
 from replication.protocol import ReplicatedDatablock
 
@@ -35,7 +35,7 @@ from .bl_datablock import get_datablock_from_uuid, resolve_datablock_from_uuid
 from .bl_material import IGNORED_SOCKETS
 from .dump_anything import (Dumper, Loader, np_dump_collection,
                             np_load_collection)
-from .unchanged import holds, same, stack_holds
+from .unchanged import changes, holds, same, stack_holds
 
 SKIN_DATA = ["radius", "use_loose", "use_root"]
 
@@ -54,8 +54,6 @@ NODE_SOCKET_ID = [
     "NodeSocketTexture",
     "NodeSocketMaterial",
 ]
-
-_UNSET = object()
 
 
 def get_node_group_properties_identifiers(node_group):
@@ -1289,37 +1287,7 @@ class BlObject(ReplicatedDatablock):
 
     @staticmethod
     def compute_delta(last_data: dict, current_data: dict) -> Delta:
-        # A freshly ADDED node has last_data=None (Node.data defaults to
-        # None until its first commit) - nothing to narrow against yet.
-        if last_data is None:
-            return Delta(DeepDiff(last_data, current_data, cache_size=5000))
-
-        # Most edits (transform tweaks, a single modifier param, ...) only
-        # touch one or two top-level keys of the dumped dict (e.g.
-        # 'transforms') while leaving heavier branches ('modifiers',
-        # 'constraints', 'pose', 'shape_keys', ...) untouched. Comparing
-        # top-level values with plain `!=` is cheap (no path tracking, no
-        # recursive dispatch) and lets DeepDiff run only on the branches that
-        # actually changed instead of walking the whole object every commit.
-        changed_keys = {
-            key
-            for key, value in current_data.items()
-            if last_data.get(key, _UNSET) != value
-        }
-        changed_keys.update(key for key in last_data if key not in current_data)
-
-        if not changed_keys:
-            return None
-
-        # Only include a key on the side(s) it's actually present in, so a
-        # removed/added key surfaces to DeepDiff as a real
-        # dictionary_item_removed/added rather than a fake "changed to None".
-        last_subset = {key: last_data[key] for key in changed_keys if key in last_data}
-        current_subset = {
-            key: current_data[key] for key in changed_keys if key in current_data
-        }
-
-        return Delta(DeepDiff(last_subset, current_subset, cache_size=5000))
+        return changes(last_data, current_data)
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:

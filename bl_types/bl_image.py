@@ -15,16 +15,19 @@
 #
 # ##### END GPL LICENSE BLOCK #####
 
+from functools import lru_cache
 from pathlib import Path
 
 import bpy
 import logging
 
+from deepdiff import Delta
 from replication.protocol import ReplicatedDatablock
 from .dump_anything import Dumper, Loader
 from .bl_file import get_filepath
 from .bl_datablock import resolve_datablock_from_uuid
 from replication.adoption import file_content_hash
+from .unchanged import changes
 
 from .. import cache
 from ..utils import get_preferences
@@ -47,6 +50,42 @@ format_to_ext = {
     'AVI_RAW': 'avi',
     'FFMPEG': 'mpeg',
 }
+
+
+@lru_cache(maxsize=1024)
+def _file_hash(path: Path, modified: int, size: int) -> str:
+    """Hash of a file, read again only once its date or size change.
+
+    Every image is dumped each time something changes in the scene."""
+    return file_content_hash(path.read_bytes())
+
+
+def _dump_settings(image: bpy.types.Image) -> dict:
+    """Everything sent about an image, except its content."""
+    dumper = Dumper()
+    dumper.depth = 2
+    dumper.include_filter = [
+        "name",
+        'source',
+        'size',
+        'alpha_mode']
+    return {
+        "filename": Path(image.filepath).name,
+        **dumper.dump(image),
+        'colorspace': image.colorspace_settings.name,
+    }
+
+
+def packed_looks_unchanged(image, data: dict) -> bool:
+    """True if a packed image has the settings and the packed size of `data`.
+
+    Reading the packed content copies all of it, so this does not look at it:
+    an image edited and packed again can end up with the same size."""
+    if not isinstance(image, bpy.types.Image) or not image.packed_file:
+        return False
+    return (len(data.get('packed') or b'') == image.packed_file.size
+            and all(data.get(key) == value
+                    for key, value in _dump_settings(image).items()))
 
 
 class BlImage(ReplicatedDatablock):
@@ -97,21 +136,7 @@ class BlImage(ReplicatedDatablock):
 
     @staticmethod
     def dump(datablock: object) -> dict:
-        filename = Path(datablock.filepath).name
-
-        data = {
-            "filename": filename
-        }
-
-        dumper = Dumper()
-        dumper.depth = 2
-        dumper.include_filter = [
-            "name",
-            'source',
-            'size',
-            'alpha_mode']
-        data.update(dumper.dump(datablock))
-        data['colorspace'] = datablock.colorspace_settings.name
+        data = _dump_settings(datablock)
 
         # DD-13 (DEF-03): las imágenes empaquetadas viajan como datos
         # empaquetados inline, identificadas por el UUID del datablock Image.
@@ -121,7 +146,9 @@ class BlImage(ReplicatedDatablock):
         else:
             p = Path(bpy.path.abspath(datablock.filepath))
             if p.is_file():
-                data['file_hash'] = file_content_hash(p.read_bytes())
+                stat = p.stat()
+                data['file_hash'] = _file_hash(
+                    p, stat.st_mtime_ns, stat.st_size)
 
         return data
 
@@ -137,7 +164,8 @@ class BlImage(ReplicatedDatablock):
         # Asegurar que la carpeta de cache exista antes de cualquier save()
         cache_dir = Path(get_preferences().cache_directory)
         try:
-            cache_dir.mkdir(parents=True, exist_ok=True)
+            if not cache_dir.is_dir():
+                cache_dir.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             logging.error(f"Live Sync: cannot create cache dir {cache_dir}: {e}")
 
@@ -191,6 +219,11 @@ class BlImage(ReplicatedDatablock):
                     f"'{datablock.name}': {e}")
 
         return True
+
+    @staticmethod
+    def compute_delta(last_data: dict, current_data: dict) -> Delta:
+        return changes(last_data, current_data)
+
 
 _type = bpy.types.Image
 _class = BlImage

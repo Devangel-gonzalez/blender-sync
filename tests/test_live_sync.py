@@ -1063,8 +1063,8 @@ def test_heartbeat_resends_unchanged_pose(bpy, live_sync):
 def test_action_delta_detects_moved_keyframe(bpy, multi_user):
     """A moved keyframe must register as a change to porcelain.
 
-    BlAction defines neither needs_update nor compute_delta, so it inherits the
-    base compute_delta: a plain DeepDiff over the dump. But dump_fcurve stores
+    BlAction.compute_delta compares the dumps with plain ==, and it used to run
+    a DeepDiff over them. But dump_fcurve stores
     keyframe_points through np_dump_collection, i.e. as numpy. If DeepDiff
     cannot see inside those arrays, porcelain.commit finds no diff, the node
     never reaches COMMITED, nothing is pushed - and moving a keyframe in the

@@ -26,6 +26,7 @@ from replication.exception import ContextError, NonAuthorizedOperationError
 from replication.interface import session
 
 from . import live_sync, shared_data, utils
+from .bl_types.bl_image import packed_looks_unchanged
 
 # Throttles the depsgraph-batch diagnostic in on_scene_update to one line per
 # second; the handler itself fires on every evaluated change.
@@ -37,6 +38,9 @@ _last_batch_log_ms = 0
 # Host leaves pose mode. Remember the last published Action per object so we
 # can commit exactly once when the reference changes, without per-frame cost.
 _stream_action_cache = {}
+
+# Turn of the external file read in full, see update_external_dependencies
+_external_turn = 0
 
 
 def sanitize_deps_graph(remove_nodes: bool = False):
@@ -63,12 +67,22 @@ def sanitize_deps_graph(remove_nodes: bool = False):
 
 def update_external_dependencies():
     """Force external dependencies(files such as images) evaluation 
+
+    It runs on every change in the scene. Reading what a packed image holds
+    copies all of it, so only one image is read in full each time, by turns;
+    the others are committed as soon as their settings or size differ.
     """
+    global _external_turn
     external_types = ['WindowsPath', 'PosixPath', 'Image']
     nodes_ids = [n.uuid for n in session.repository.graph.values() if n.data['type_id'] in external_types]
-    for node_id in nodes_ids:
+    _external_turn += 1
+    for index, node_id in enumerate(nodes_ids):
         node = session.repository.graph.get(node_id)
         if node and node.owner == session.repository.username:
+            if (node.state == UP
+                    and index != _external_turn % len(nodes_ids)
+                    and packed_looks_unchanged(node.instance, node.data)):
+                continue
             porcelain.commit(session.repository, node_id)
             porcelain.push(session.repository, 'origin', node_id)
 

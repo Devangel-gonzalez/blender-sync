@@ -41,13 +41,19 @@ P5-04 (DD-14): a reload only rewrites what differs from what the datablock
 holds at that moment. The blend of curve modifiers, the modifiers of driver
 curves and the automatic smoothing of curves arrive as they were.
 
+P5-05 (DD-47): on the Host, what did not change costs little and is not sent,
+and an edit only sends what changed.
+
 Look for the final `RESULT: PASS` line.
 """
 
+import os
 import pickle
+import random
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -1151,6 +1157,320 @@ def unchanged_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup):
               f"{label}: el valor y el enlace tocados se corrigen")
 
 
+def received(last, commit):
+    """What a peer that held `last` ends up with."""
+    from deepdiff import Delta
+    from replication.objects import Commit
+    wire = Commit()
+    wire._deserialize(commit._serialize())
+    assert isinstance(wire.delta, Delta)
+    return travel(last) + wire.delta
+
+
+def host_repository(datablocks):
+    """Repository where the Host has already committed the datablocks."""
+    from multi_user.bl_types import get_data_translation_protocol
+    from replication import porcelain
+    from replication.constants import UP
+    from replication.repository import Repository
+    repository = Repository(
+        rdp=get_data_translation_protocol(), username="host")
+    nodes = []
+    for datablock in datablocks:
+        node = repository.graph[porcelain.add(repository, datablock)]
+        porcelain.commit(repository, node.uuid)
+        node.state = UP
+        nodes.append(node)
+    return repository, nodes
+
+
+class Counter:
+    """Count the calls to a function of a module while the block runs."""
+
+    def __init__(self, module, name):
+        self.module, self.name, self.calls = module, name, 0
+
+    def __enter__(self):
+        self.original = getattr(self.module, self.name)
+
+        def counted(*args, **kwargs):
+            self.calls += 1
+            return self.original(*args, **kwargs)
+
+        setattr(self.module, self.name, counted)
+        return self
+
+    def __exit__(self, *_):
+        setattr(self.module, self.name, self.original)
+
+
+def edited_action(bpy):
+    """Each edit of an animator reaches the peers, sending only its curve."""
+    from replication import porcelain
+    from replication.constants import COMMITED, UP
+    section("P5-05: editar una accion en el Host")
+    purge_actions(bpy)
+    paths = [(f'pose.bones["{name}"].{path}', index)
+             for name in ("hand.L", "hand's", *(f"b{n}" for n in range(10)))
+             for path in ("location", "scale") for index in range(3)]
+    action, curves = action_with_curves(bpy, "host", paths)
+    repository, (node,) = host_repository([action])
+
+    def edit(label, change, most=0.1):
+        change()
+        last = node.data
+        whole = len(pickle.dumps(last))
+        porcelain.commit(repository, node.uuid)
+        sent = node.state == COMMITED
+        same = sent and received(last, node.last_commit) == node.data
+        size = len(node.last_commit._serialize()[-1]) if sent else 0
+        check(same and node.data == repository.rdp.dump(
+            action, stamp_uuid=node.uuid), f"{label}: llega igual")
+        check(0 < size < whole * most,
+              f"{label}: solo viaja lo que cambia ({size} de {whole} bytes)")
+        node.state = UP
+
+    edit("insertar un keyframe",
+         lambda: curves[40].keyframe_points.insert(15, 7.0))
+    edit("insertar en un hueso con comilla en el nombre",
+         lambda: curves[7].keyframe_points.insert(15, 7.0))
+
+    def move():
+        curves[3].keyframe_points[1].co.y += 0.5
+        curves[3].keyframe_points[1].handle_left.x -= 1
+    edit("mover un keyframe", move)
+    edit("cambiar la interpolacion",
+         lambda: setattr(curves[3].keyframe_points[0], 'interpolation',
+                         'CONSTANT'))
+    edit("borrar un keyframe", lambda: curves[12].keyframe_points.remove(
+        curves[12].keyframe_points[0]))
+    edit("curva nueva", lambda: curves.new(
+        'pose.bones["new"].location', index=0).keyframe_points.insert(1, 2.0))
+    edit("borrar una curva del medio", lambda: curves.remove(curves[20]))
+
+    def several():
+        for curve in (curves[0], curves[30], curves[-1]):
+            curve.keyframe_points.insert(33, 1.5)
+    edit("insertar en varias curvas a la vez", several, 0.2)
+
+    porcelain.commit(repository, node.uuid)
+    check(node.state == UP, "sin cambios no se envia nada")
+    purge_actions(bpy)
+
+
+def random_dumps(BlAction):
+    """Any two dumps: the changes turn one into the other."""
+    from deepdiff import Delta
+    section("P5-05: cambios entre dos volcados cualesquiera")
+    generator = random.Random(5)
+    names = ['a', 'b c', "it's", 'say "hi"', '["x"]', 'a.b', '0', '12',
+             "both\"'", 'ñ', 'back\\slash', '', 'root[1]']
+
+    def value(depth):
+        kind = generator.random()
+        if depth < 4 and kind < 0.35:
+            return {generator.choice(names): value(depth + 1)
+                    for _ in range(generator.randint(0, 5))}
+        if depth < 4 and kind < 0.5:
+            return [{'n': generator.randint(0, 9), 'v': value(depth + 2)}
+                    for _ in range(generator.randint(0, 14))]
+        if kind < 0.6:
+            return [generator.random() for _ in range(generator.randint(0, 4))]
+        return generator.choice([1, 2.5, 'x', '', None, True, b'\0\1', (1, 2)])
+
+    def edit(data, depth=0):
+        kind = generator.random()
+        if isinstance(data, dict):
+            if data and kind < 0.6:
+                key = generator.choice(list(data))
+                data[key] = edit(data[key], depth + 1)
+            elif data and kind < 0.75:
+                del data[generator.choice(list(data))]
+            else:
+                data[generator.choice(names)] = value(depth + 1)
+            return data
+        if isinstance(data, list):
+            start = generator.randint(0, max(len(data) - 1, 0))
+            if data and kind < 0.4:
+                data[start] = edit(data[start], depth + 1)
+            elif data and kind < 0.7:
+                del data[start:start + generator.randint(1, 3)]
+            else:
+                data[start:start] = [{'n': 99, 'v': value(3)}] * 2
+            return data
+        return value(depth)
+
+    wrong = 0
+    for _ in range(1500):
+        last = {name: value(1) for name in generator.sample(names, 6)}
+        current = travel(last)
+        for _ in range(generator.randint(1, 3)):
+            current = edit(current)
+        delta = BlAction.compute_delta(last, current)
+        try:
+            result = (travel(last) + Delta(delta.dumps())
+                      if delta and delta.diff else last)
+            wrong += result != current
+        except Exception:
+            wrong += 1
+    check(wrong == 0, f"1500 pares al azar llegan iguales ({wrong} mal)")
+
+
+def quick_host(bpy, BlObject, BlAction, BlArmature, BlMaterial):
+    """Nothing changed: no DeepDiff. The cost follows what changed."""
+    from deepdiff import diff
+    section("P5-05: coste en el Host")
+
+    def compares(label, implementation, datablock):
+        last = implementation.dump(datablock)
+        current = implementation.dump(datablock)
+        with Counter(diff.DeepDiff, '__init__') as deep:
+            delta = implementation.compute_delta(last, current)
+        check(not deep.calls and (delta is None or not delta.diff),
+              f"{label} sin cambios: ni DeepDiff ni envio")
+
+    rig = host_rig(bpy)
+    compares("rig", BlObject, rig)
+    compares("esqueleto", BlArmature, rig.data)
+    material = bpy.data.materials.new("mat")
+    material.use_nodes = True
+    compares("material", BlMaterial, material)
+
+    for bones in (10, 100, 500):
+        purge_actions(bpy)
+        action, curves = action_with_curves(bpy, "host", [
+            (f'pose.bones["b{bone}"].{path}', index)
+            for bone in range(bones)
+            for path in ("location", "rotation_euler", "scale")
+            for index in range(3)])
+        start = time.perf_counter()
+        last = BlAction.dump(action)
+        dump = time.perf_counter() - start
+        current = BlAction.dump(action)
+        start = time.perf_counter()
+        BlAction.compute_delta(last, current)
+        equal = time.perf_counter() - start
+        curves[1].keyframe_points.insert(15, 7.0)
+        current = BlAction.dump(action)
+        start = time.perf_counter()
+        BlAction.compute_delta(last, current)
+        insert = time.perf_counter() - start
+        check(equal < dump and insert < dump,
+              f"{bones} huesos: comparar cuesta menos que leer (leer {dump:.4f}"
+              f" s, sin cambios {equal:.4f} s, un keyframe {insert:.4f} s)")
+    purge_actions(bpy)
+
+
+def dumped_values(bpy, dump_anything, bl_mesh):
+    """The quick reads give the same values as asking each item."""
+    section("P5-05: lecturas rapidas")
+    purge_actions(bpy)
+    _, curves = action_with_curves(bpy, "host", [("location", 0)])
+    keys = curves[0].keyframe_points
+    keys[0].interpolation = 'BEZIER'
+    keys[1].interpolation = 'ELASTIC'
+    keys[1].easing = 'EASE_IN_OUT'
+    keys[2].handle_left_type = 'VECTOR'
+    for name in ('interpolation', 'easing', 'handle_left_type', 'type'):
+        items = keys[0].bl_rna.properties[name].enum_items
+        check(dump_anything.np_dump_collection_enum(keys, name)
+              == [items[getattr(key, name)].value for key in keys],
+              f"keyframes: {name}")
+
+    mesh = bpy.data.meshes.new("flags")
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (2, 0, 0)],
+                     [], [(0, 1, 2), (0, 2, 3), (1, 4, 2)])
+
+    def reads(label):
+        data = bl_mesh.BlMesh.dump(mesh)
+        check(data["edges"] == dump_anything.np_dump_collection(
+            mesh.edges, bl_mesh.EDGE)
+            and data["polygons"] == dump_anything.np_dump_collection(
+                mesh.polygons, bl_mesh.POLYGON), f"malla {label}")
+
+    reads("recien creada")
+    mesh.edges[1].use_seam = True
+    mesh.edges[2].use_edge_sharp = True
+    mesh.polygons[0].use_smooth = False
+    mesh.polygons[1].use_smooth = True
+    mesh.polygons[2].material_index = 3
+    reads("con costuras, bordes, suavizado y materiales")
+    mesh.attributes.remove(mesh.attributes["material_index"])
+    mesh.attributes.new("material_index", 'FLOAT', 'POINT')
+    reads("con un atributo ajeno del mismo nombre")
+    bpy.data.meshes.remove(mesh)
+    empty = bpy.data.meshes.new("empty")
+    check(bl_mesh.BlMesh.dump(empty)["edges"] == {}, "malla vacia")
+    bpy.data.meshes.remove(empty)
+
+
+def changed_images(bpy, bl_image, workdir):
+    """Images are looked at on every change of the scene."""
+    from multi_user import handlers
+    from replication import porcelain
+    from replication.constants import COMMITED, UP
+    section("P5-05: imagenes")
+
+    path = workdir / "image.tga"
+    source = bpy.data.images.new("source", 8, 8)
+    source.file_format = 'TARGA_RAW'
+    source.filepath_raw = str(path)
+    source.save()
+    image = bpy.data.images.load(str(path))
+    first = bl_image.BlImage.dump(image)
+    with Counter(bl_image, 'file_content_hash') as reads:
+        bl_image.BlImage.dump(image)
+    check(reads.calls == 0, "un archivo sin cambios no se vuelve a leer")
+    content = bytearray(path.read_bytes())
+    content[-1] ^= 255
+    path.write_bytes(content)
+    changed = path.stat().st_mtime_ns + 10**9
+    os.utime(path, ns=(changed, changed))
+    check(bl_image.BlImage.dump(image)["file_hash"] != first["file_hash"],
+          "un archivo cambiado llega, aunque mida lo mismo")
+
+    images = []
+    for index in range(4):
+        packed = bpy.data.images.new(f"packed{index}", 8, 8)
+        packed.pack(data=bytes(content), data_len=len(content))
+        images.append(packed)
+    repository, nodes = host_repository(images)
+    real, pushed = handlers.session.repository, []
+    real_push = porcelain.push
+    handlers.session.repository = repository
+    porcelain.push = lambda repo, remote, uuid: pushed.append(
+        repo.graph[uuid].state == COMMITED)
+
+    def scene_change():
+        with Counter(porcelain, 'commit') as commits:
+            handlers.update_external_dependencies()
+        sent = [index for index, node in enumerate(nodes)
+                if node.state == COMMITED]
+        for node in nodes:
+            node.state = UP
+        return commits.calls, sent
+
+    try:
+        calls = [scene_change() for _ in range(4)]
+        check(calls == [(1, [])] * 4,
+              f"empaquetadas sin cambios: una lectura por vez: {calls}")
+        images[2].colorspace_settings.name = 'Non-Color'
+        check(scene_change()[1] == [2], "un ajuste nuevo llega al momento")
+        images[1].pack(data=bytes(content) + b'\0', data_len=len(content) + 1)
+        check(scene_change()[1] == [1], "otro contenido llega al momento")
+        content[-2] ^= 255
+        images[0].pack(data=bytes(content), data_len=len(content))
+        sent = [scene_change()[1] for _ in range(4)]
+        check(sorted(sent) == [[], [], [], [0]]
+              and nodes[0].data['packed'] == bytes(content),
+              f"otro contenido del mismo tamano llega por turno: {sent}")
+    finally:
+        handlers.session.repository = real
+        porcelain.push = real_push
+    for image in list(bpy.data.images):
+        bpy.data.images.remove(image)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1158,7 +1478,8 @@ def main():
     addon_utils.enable(PACKAGE_NAME, default_set=True, persistent=True)
     if not hasattr(bpy.types.ID, "uuid"):
         bpy.types.ID.uuid = bpy.props.StringProperty(name="UUID", default="")
-    from multi_user.bl_types import bl_action
+    from multi_user.bl_types import (bl_action, bl_image, bl_mesh,
+                                     dump_anything)
     from multi_user.bl_types.bl_action import BlAction
     from multi_user.bl_types.bl_armature import BlArmature
     from multi_user.bl_types.bl_material import BlMaterial
@@ -1184,6 +1505,11 @@ def main():
         unchanged_action(bpy, BlAction, bl_action)
         unchanged_mesh(bpy, BlObject, BlMesh)
         unchanged_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup)
+        edited_action(bpy)
+        random_dumps(BlAction)
+        quick_host(bpy, BlObject, BlAction, BlArmature, BlMaterial)
+        dumped_values(bpy, dump_anything, bl_mesh)
+        changed_images(bpy, bl_image, workdir)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")

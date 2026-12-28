@@ -16,15 +16,20 @@
 # ##### END GPL LICENSE BLOCK #####
 
 
-"""Tell whether incoming data is what a datablock already holds (DD-14).
+"""Tell what changed, to do no work for what did not.
 
-The incoming data is compared with the datablock itself, never with the last
-data applied: a local edit, or a temporary key of the pose overlay, still has
-to be corrected by the next reload.
+On the Client (DD-14), the incoming data is compared with the datablock itself,
+never with the last data applied: a local edit, or a temporary key of the pose
+overlay, still has to be corrected by the next reload.
+
+On the Host (DD-47), the datablock is compared with the last data committed.
 """
 
 import logging
 from functools import lru_cache
+
+from deepdiff import Delta
+from deepdiff.path import parse_path, stringify_path
 
 TOLERANCE = 1e-5
 
@@ -85,3 +90,109 @@ def holds(dump, incoming, ignore=()) -> bool:
     except Exception as e:
         logging.debug(f"Cannot compare before loading: {e!r}")
         return False
+
+
+class HostDelta(Delta):
+    """The changes between two dumps, ready to be sent.
+
+    Adding it to the older dump gives the newer one, which the Host already
+    has: there is no need to copy the older dump and rebuild it.
+    """
+
+    def __init__(self, diff, last, current):
+        super().__init__(diff)
+        self._dumps = (last, current)
+
+    def __add__(self, other):
+        last, current = self._dumps
+        if current is not None and other is last:
+            # The commit outlives the patch; the dumps should not.
+            self._dumps = (None, None)
+            return current
+        return super().__add__(other)
+
+    __radd__ = __add__
+
+
+def _path(keys):
+    """Path of a value as a Delta writes it, or None if it cannot be read back
+    (a name with both kinds of quotes, for instance)."""
+    path = stringify_path([(key, 'GET') for key in keys])
+    return path if parse_path(path) == list(keys) else None
+
+
+def _collect(last, current, keys, diff) -> bool:
+    """Add to `diff` what turns `last` into `current`. False if a path cannot be
+    written, so that the caller sends the whole value that contains it."""
+    if isinstance(last, dict) and isinstance(current, dict):
+        found = {}
+        for key in last.keys() | current.keys():
+            if key not in current:
+                kind, value = 'dictionary_item_removed', last[key]
+            elif key not in last:
+                kind, value = 'dictionary_item_added', current[key]
+            elif last[key] == current[key]:
+                continue
+            elif _collect(last[key], current[key], (*keys, key), found):
+                continue
+            else:
+                break
+            path = _path((*keys, key))
+            if path is None:
+                break
+            found.setdefault(kind, {})[path] = value
+        else:
+            for kind, paths in found.items():
+                diff.setdefault(kind, {}).update(paths)
+            return True
+    elif (isinstance(last, list) and isinstance(current, list)
+            and len(last) == len(current)
+            and all(isinstance(item, dict) for item in current)):
+        found = {}
+        if all(a == b or _collect(a, b, (*keys, index), found)
+               for index, (a, b) in enumerate(zip(last, current))):
+            for kind, paths in found.items():
+                diff.setdefault(kind, {}).update(paths)
+            return True
+    elif isinstance(last, list) and isinstance(current, list):
+        kind, items = 'iterable_item_added', _inserted(last, current)
+        if not items:
+            kind, items = 'iterable_item_removed', _inserted(current, last)
+        paths = {_path((*keys, index)): value for index, value in items}
+        if items and None not in paths:
+            diff.setdefault(kind, {}).update(paths)
+            return True
+
+    path = _path(keys)
+    if path is None:
+        return False
+    diff.setdefault('values_changed', {})[path] = {'new_value': current}
+    return True
+
+
+def _inserted(last: list, current: list) -> list:
+    """The (index, item) pairs added in one block, or nothing if the lists
+    differ in any other way."""
+    added = len(current) - len(last)
+    if added <= 0:
+        return []
+    start = 0
+    while start < len(last) and last[start] == current[start]:
+        start += 1
+    if last[start:] != current[start + added:]:
+        return []
+    return list(enumerate(current[start:start + added], start))
+
+
+def changes(last, current):
+    """Delta that turns the last dump committed into the current one, or None.
+
+    A full DeepDiff goes through both dumps value by value, also where they are
+    equal, and an action or a rig takes seconds. Here equal branches are
+    skipped as a whole.
+    """
+    if last == current:
+        return None
+    diff = {}
+    _collect(last, current, (), diff)
+    return HostDelta(diff, last, current)

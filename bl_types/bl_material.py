@@ -20,10 +20,10 @@ import bpy
 import logging
 import re
 
-from deepdiff import Delta, DeepDiff
+from deepdiff import Delta
 
 from .dump_anything import Loader, Dumper
-from .unchanged import STAMPS, holds
+from .unchanged import STAMPS, changes, holds
 from replication.protocol import ReplicatedDatablock
 
 from .bl_datablock import get_datablock_from_uuid, resolve_datablock_from_uuid
@@ -49,7 +49,6 @@ IGNORED_SOCKETS = [
     "NodeSocketVirtual",
 ]
 
-_UNSET = object()
 IGNORED_SOCKETS_TYPES = (NodeSocketGeometry, NodeSocketShader, NodeSocketVirtual)
 ID_NODE_SOCKETS = (NodeSocketObject, NodeSocketCollection, NodeSocketMaterial)
 SOCKET_ATTRIBUTES = [
@@ -647,50 +646,7 @@ class BlMaterial(ReplicatedDatablock):
 
     @staticmethod
     def compute_delta(last_data: dict, current_data: dict) -> Delta:
-        # A freshly ADDED node has last_data=None (Node.data defaults to
-        # None until its first commit) - nothing to narrow against yet.
-        if last_data is None:
-            return Delta(DeepDiff(last_data, current_data, cache_size=5000))
-
-        changed_keys = {
-            key for key, value in current_data.items()
-            if last_data.get(key, _UNSET) != value
-        }
-        changed_keys.update(key for key in last_data if key not in current_data)
-
-        if not changed_keys:
-            return None
-
-        last_subset = {key: last_data[key] for key in changed_keys if key in last_data}
-        current_subset = {key: current_data[key] for key in changed_keys if key in current_data}
-
-        # A shader node graph can hold dozens of nodes; a single edit
-        # (dragging one node's slider, wiring one new link) only ever
-        # touches one or two of them. Narrow 'node_tree' down to just the
-        # nodes that actually changed instead of diffing the whole graph
-        # on every commit.
-        if 'node_tree' in last_subset and 'node_tree' in current_subset:
-            last_tree = last_subset['node_tree']
-            current_tree = current_subset['node_tree']
-            last_nodes = last_tree.get('nodes', {})
-            current_nodes = current_tree.get('nodes', {})
-
-            changed_nodes = {
-                name for name, data in current_nodes.items()
-                if last_nodes.get(name, _UNSET) != data
-            }
-            changed_nodes.update(name for name in last_nodes if name not in current_nodes)
-
-            last_subset['node_tree'] = {
-                **last_tree,
-                'nodes': {name: last_nodes[name] for name in changed_nodes if name in last_nodes},
-            }
-            current_subset['node_tree'] = {
-                **current_tree,
-                'nodes': {name: current_nodes[name] for name in changed_nodes if name in current_nodes},
-            }
-
-        return Delta(DeepDiff(last_subset, current_subset, cache_size=5000))
+        return changes(last_data, current_data)
 
     @staticmethod
     def resolve(data: dict) -> object:

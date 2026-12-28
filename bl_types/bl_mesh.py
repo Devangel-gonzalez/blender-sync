@@ -17,6 +17,7 @@
 
 
 import bpy
+import numpy as np
 from replication.exception import ContextError
 from replication.protocol import ReplicatedDatablock
 
@@ -49,6 +50,14 @@ POLYGON = [
     'material_index',
 ]
 
+# Mesh attribute that holds each of these settings.
+STORED_IN = {
+    'use_seam': ('uv_seam', 'EDGE', 'BOOLEAN'),
+    'use_edge_sharp': ('sharp_edge', 'EDGE', 'BOOLEAN'),
+    'use_smooth': ('sharp_face', 'FACE', 'BOOLEAN'),
+    'material_index': ('material_index', 'FACE', 'INT'),
+}
+
 GENERIC_ATTRIBUTES =[
     'crease_vert',
     'crease_edge',
@@ -60,6 +69,33 @@ GENERIC_ATTRIBUTES_ENSURE = {
     'crease_vert': 'vertex_crease_ensure',
     'crease_edge': 'edge_crease_ensure'
 }
+
+
+def dump_elements(mesh: bpy.types.Mesh, elements, names: list) -> dict:
+    """np_dump_collection for edges and polygons, reading the settings from the
+    mesh attributes: asking each edge or polygon for them is ten times slower.
+    """
+    if len(elements) == 0:
+        return {}
+
+    dumped = {}
+    for name in names:
+        stored = STORED_IN.get(name)
+        attribute = mesh.attributes.get(stored[0]) if stored else None
+        if stored is None or (attribute and stored[1:] != (
+                attribute.domain, attribute.data_type)):
+            dumped.update(np_dump_collection(elements, [name]))
+            continue
+
+        # Without the attribute, every element has the default: 0 or False.
+        values = np.zeros(
+            len(elements), dtype=np.int32 if stored[2] == 'INT' else bool)
+        if attribute:
+            attribute.data.foreach_get('value', values)
+        if name == 'use_smooth':
+            values = ~values
+        dumped[name] = values.tobytes()
+    return dumped
 
 
 def mesh_holds(data: dict, mesh: bpy.types.Mesh) -> bool:
@@ -177,7 +213,7 @@ class BlMesh(ReplicatedDatablock):
 
         # EDGES
         data["egdes_count"] = len(mesh.edges)
-        data["edges"] = np_dump_collection(mesh.edges, EDGE)
+        data["edges"] = dump_elements(mesh, mesh.edges, EDGE)
 
         # ATTIBUTES
         data["attributes"] = []
@@ -196,7 +232,7 @@ class BlMesh(ReplicatedDatablock):
                 )
         # POLYGONS
         data["poly_count"] = len(mesh.polygons)
-        data["polygons"] = np_dump_collection(mesh.polygons, POLYGON)
+        data["polygons"] = dump_elements(mesh, mesh.polygons, POLYGON)
 
         # LOOPS
         data["loop_count"] = len(mesh.loops)

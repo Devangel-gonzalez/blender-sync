@@ -21,13 +21,14 @@ import logging
 
 import bpy
 from bpy_extras import anim_utils
+from deepdiff import Delta
 from replication.protocol import ReplicatedDatablock
 
 from .. import utils
 from .bl_datablock import resolve_datablock_from_uuid
 from .dump_anything import (Dumper, Loader, np_dump_collection,
                             np_load_collection, remove_items_from_dict)
-from .unchanged import holds, same
+from .unchanged import changes, holds, same
 
 KEYFRAME = [
     'amplitude',
@@ -649,6 +650,10 @@ class BlAction(ReplicatedDatablock):
             for fcurve in datablock.fcurves:
                 data["fcurves"].append(dump_fcurve(fcurve, use_numpy=True))
         return data
+
+    @staticmethod
+    def compute_delta(last_data: dict, current_data: dict) -> Delta:
+        return changes(last_data, current_data)
 
     @staticmethod
     def resolve(data: dict) -> object:

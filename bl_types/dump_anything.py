@@ -16,6 +16,7 @@
 # ##### END GPL LICENSE BLOCK #####
 
 import logging
+from functools import lru_cache
 
 import bpy
 import bpy.types as T
@@ -194,6 +195,17 @@ def np_dump_collection(collection: bpy.types.CollectionProperty, attributes: lis
     return dumped_collection
 
 
+@lru_cache(maxsize=None)
+def _np_layout(rna_type, attribute: str) -> tuple:
+    """Values per item and numpy type of a collection attribute."""
+    attr_infos = rna_type.bl_rna.properties.get(attribute)
+
+    assert attr_infos.type in ["FLOAT", "INT", "BOOLEAN"]
+
+    size = sum(attr_infos.array_dimensions) if attr_infos.is_array else 1
+    return size, BPY_TO_NUMPY_TYPES.get(attr_infos.type)
+
+
 def np_dump_collection_primitive(collection: bpy.types.CollectionProperty, attribute: str) -> str:
     """ Dump a collection attribute as a sequence
 
@@ -210,15 +222,9 @@ def np_dump_collection_primitive(collection: bpy.types.CollectionProperty, attri
         logging.debug(f'Skipping empty {attribute} attribute')
         return {}
 
-    attr_infos = collection[0].bl_rna.properties.get(attribute)
+    size, dtype = _np_layout(type(collection[0]), attribute)
 
-    assert attr_infos.type in ["FLOAT", "INT", "BOOLEAN"]
-
-    size = sum(attr_infos.array_dimensions) if attr_infos.is_array else 1
-
-    dumped_sequence = np.zeros(
-        len(collection)*size,
-        dtype=BPY_TO_NUMPY_TYPES.get(attr_infos.type))
+    dumped_sequence = np.zeros(len(collection)*size, dtype=dtype)
 
     collection.foreach_get(attribute, dumped_sequence)
 
@@ -238,8 +244,9 @@ def np_dump_collection_enum(collection: bpy.types.CollectionProperty, attribute:
 
     assert attr_infos.type == "ENUM"
 
-    enum_items = attr_infos.enum_items
-    return [enum_items[getattr(i, attribute)].value for i in collection]
+    values = np.empty(len(collection), dtype=np.int32)
+    collection.foreach_get(attribute, values)
+    return values.tolist()
 
 
 def np_load_collection_enum(collection: bpy.types.CollectionProperty, attribute: str, sequence: list):

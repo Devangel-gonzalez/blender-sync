@@ -19,13 +19,14 @@
 import math
 
 import bpy
+from deepdiff import Delta
 
 
 from .dump_anything import Loader, Dumper
 from .. import utils
 from replication.protocol import ReplicatedDatablock
 from .bl_datablock import resolve_datablock_from_uuid
-from .unchanged import TOLERANCE, same
+from .unchanged import TOLERANCE, changes, same
 from .bl_action import (
     dump_animation_data,
     load_animation_data,
@@ -255,6 +256,10 @@ class BlArmature(ReplicatedDatablock):
         # structural guard (bone-name set), never as an ad-hoc fallback here.
         uuid = data.get('uuid')
         return resolve_datablock_from_uuid(uuid, bpy.data.armatures)
+
+    @staticmethod
+    def compute_delta(last_data: dict, current_data: dict) -> Delta:
+        return changes(last_data, current_data)
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:
