@@ -215,6 +215,36 @@ def load_modifier_geometry_node_props(
             target_modifier[inpt[0]] = get_datablock_from_uuid(dumped_value, None)
 
 
+def dump_custom_properties(owner) -> dict:
+    """Dump the plain custom properties (numbers, strings, arrays) of a bone.
+
+    Groups and datablock pointers are left out: they are other add-ons'
+    storage, and a pointer means nothing on another peer.
+    """
+    dumped = {}
+    for key in owner.keys():
+        value = owner[key]
+        if hasattr(value, "to_list"):
+            value = value.to_list()
+        elif not isinstance(value, (bool, int, float, str, bytes)):
+            continue
+        dumped[key] = value
+    return dumped
+
+
+def load_custom_properties(owner, dumped: dict):
+    """Write dumped custom properties, keeping the ones the dump doesn't know."""
+    current = dump_custom_properties(owner)
+    for key, value in dumped.items():
+        if (key in current and type(current[key]) is type(value)
+                and current[key] == value):
+            continue
+        if key in owner.keys():
+            # Assigning over an existing property can keep its old type.
+            del owner[key]
+        owner[key] = value
+
+
 def load_pose(target_bone, data):
     target_bone.rotation_mode = data['rotation_mode']
     loader = Loader()
@@ -683,7 +713,6 @@ class BlObject(ReplicatedDatablock):
             f"dump name {data.get('name')!r}, "
             f"dump uuid {data.get('uuid')!r})")
 
-        load_animation_data(data.get('animation_data'), datablock)
         data_uuid = data.get("data_uuid")
         data_id = data.get("data")
 
@@ -773,6 +802,9 @@ class BlObject(ReplicatedDatablock):
                     # no loader.load sobre el PoseBone (que no aplicaba nada).
                     load_constraints(bone_data["constraints"], target_bone.constraints)
 
+                load_custom_properties(
+                    target_bone, bone_data.get("custom_properties", {}))
+
                 load_pose(target_bone, bone_data)
 
         # TODO: find another way...
@@ -800,6 +832,12 @@ class BlObject(ReplicatedDatablock):
         constraints = data.get("constraints")
         if constraints:
             load_constraints(constraints, datablock.constraints)
+
+        # DD-48 errata e (PRE-02): los drivers van despues de lo que usan.
+        # Blender borra los drivers de un constraint o modificador al quitarlo, y
+        # deja invalido para siempre el que no encuentra su propiedad de origen
+        # (si controla la escala, el hueso queda en 0).
+        load_animation_data(data.get('animation_data'), datablock)
 
         # PHYSICS
         load_physics(data, datablock)
@@ -954,6 +992,9 @@ class BlObject(ReplicatedDatablock):
                 # DD-48 enmienda B: pila completa de constraints de pose (lista con
                 # type + datos), no el dict del Dumper generico (que no se reconstruia).
                 bones[bone.name]["constraints"] = dump_constraints(bone.constraints)
+
+                # DD-48 errata e: propiedades personalizadas que leen los drivers.
+                bones[bone.name]["custom_properties"] = dump_custom_properties(bone)
 
             data["pose"] = {"bones": bones}
 
