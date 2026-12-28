@@ -317,8 +317,41 @@ def dump_node_tree(node_tree: bpy.types.ShaderNodeTree) -> dict:
 
     sockets = [item for item in node_tree.interface.items_tree if item.item_type in ['SOCKET', 'PANEL']]
     node_tree_data['interface'] = dump_node_tree_sockets(sockets)
+    dump_active_nodes(node_tree, node_tree_data)
 
     return node_tree_data
+
+
+def dump_active_nodes(node_tree: bpy.types.NodeTree, node_tree_data: dict):
+    """Record the active node and the node whose texture Solid shows (DD-42).
+
+    They differ when the last node clicked is not a texture: Solid keeps the
+    texture that was active before.
+    """
+    active = node_tree.nodes.active
+    node_tree_data['active_node'] = active.name if active else None
+    node_tree_data['active_texture'] = next(
+        (node.name for node in node_tree.nodes if node.show_texture), None)
+
+
+def load_active_nodes(node_tree_data: dict, node_tree: bpy.types.NodeTree):
+    if 'active_node' not in node_tree_data:
+        return
+    nodes = node_tree.nodes
+    active_name = node_tree_data['active_node']
+    active = nodes.get(active_name) if active_name else None
+    if active_name and active is None:
+        active = next(
+            (node for node in nodes if getattr(node, 'is_active_output', False)),
+            None)
+    nodes.active = active
+
+    # Activating a texture node also makes it the one Solid shows, so this
+    # goes after.
+    texture_name = node_tree_data['active_texture']
+    for node in nodes:
+        if node.show_texture != (node.name == texture_name):
+            node.show_texture = node.name == texture_name
 
 
 def dump_node_tree_sockets(sockets: bpy.types.Collection) -> dict:
@@ -433,6 +466,8 @@ def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeT
     load_links(node_tree_data["links"], target_node_tree)
 
     load_node_io(node_tree_data["nodes"], target_node_tree)
+
+    load_active_nodes(node_tree_data, target_node_tree)
 
 
 def get_node_tree_dependencies(node_tree: bpy.types.NodeTree) -> list:

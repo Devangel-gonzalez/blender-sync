@@ -30,7 +30,10 @@ Action constraint its Action and slot. The shape keys of a curve keep the
 radius, tilt and handles of each point, which a Spline IK reads.
 
 P5-01g (DD-17): rebuilding the constraints leaves the curves and drivers that
-point to them on the constraint they had. Look for the final `RESULT: PASS` line.
+point to them on the constraint they had.
+
+P5-02 (DD-42): a node tree keeps its active node and the texture that Solid
+shows, which are two different settings. Look for the final `RESULT: PASS` line.
 """
 
 import pickle
@@ -427,6 +430,97 @@ def influence_curves(bpy, BlObject):
     view.language, view.use_translate_new_dataname = initial
 
 
+def tree_state(tree):
+    active = tree.nodes.active
+    return (active.name if active else None,
+            [node.name for node in tree.nodes if node.show_texture])
+
+
+def fill_node_tree(tree, active, texture):
+    """Two images, the one Solid shows not being the last one created."""
+    for name in ("Color", "Normal"):
+        tree.nodes.new('ShaderNodeTexImage').name = name
+    tree.nodes.new('ShaderNodeMath').name = "Math"
+    if texture:
+        tree.nodes.active = tree.nodes[texture]
+    tree.nodes.active = tree.nodes[active] if active else None
+
+
+def active_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup):
+    section("P5-02: nodo activo y textura de Solid")
+
+    def material(name):
+        datablock = bpy.data.materials.new(name)
+        datablock.use_nodes = True
+        return datablock
+
+    def world(name):
+        datablock = bpy.data.worlds.new(name)
+        datablock.use_nodes = True
+        return datablock
+
+    def group(name):
+        return bpy.data.node_groups.new(name, 'ShaderNodeTree')
+
+    for label, implementation, create in (
+            ("material", BlMaterial, material), ("World", BlWorld, world),
+            ("grupo", BlNodeGroup, group)):
+        for active, texture in (("Color", "Color"), ("Math", "Color"),
+                                ("Math", None), (None, None)):
+            host = create("host")
+            tree = getattr(host, "node_tree", None) or host
+            fill_node_tree(tree, active, texture)
+            expected = (active, [texture] if texture else [])
+            check(tree_state(tree) == expected,
+                  f"{label}, Host: activo {active}, textura {texture}")
+            data = pickle.loads(
+                pickle.dumps(implementation.dump(host), protocol=4))
+            client = create("client")
+            for attempt in ("primera carga", "recarga"):
+                implementation.load(data, client)
+                got = tree_state(getattr(client, "node_tree", None) or client)
+                check(got == expected, f"{label}, {attempt}: {got}")
+
+    host = material("host")
+    fill_node_tree(host.node_tree, "Color", "Color")
+    second_output = host.node_tree.nodes.new('ShaderNodeOutputMaterial')
+    second_output.name = "Second Output"
+    data = BlMaterial.dump(host)
+    host.node_tree.nodes.active = host.node_tree.nodes["Normal"]
+    delta = BlMaterial.compute_delta(data, BlMaterial.dump(host))
+    client = material("client")
+    if delta:
+        BlMaterial.load(data + delta, client)
+    check(tree_state(client.node_tree) == ("Normal", ["Normal"]),
+          "un cambio de nodo activo llega por delta")
+
+    BlMaterial.load(data, client)
+    rendered = client.node_tree.get_output_node('ALL').name
+    data = pickle.loads(pickle.dumps(data, protocol=4))
+    data["node_tree"]["active_node"] = "missing"
+    data["node_tree"]["active_texture"] = "missing"
+    BlMaterial.load(data, client)
+    active = client.node_tree.nodes.active
+    check(active is not None and active.name == rendered,
+          "si el nodo no existe, queda activo el de salida")
+    check(client.node_tree.get_output_node('ALL').name == rendered,
+          "el nodo activo no cambia la salida que se renderiza")
+
+    empty = group("empty")
+    data = BlNodeGroup.dump(empty)
+    data["active_node"] = "missing"
+    BlNodeGroup.load(data, empty)
+    check(empty.nodes.active is None,
+          "un grupo sin nodo de salida carga sin error")
+
+    data = BlMaterial.dump(host)
+    data["node_tree"].pop("active_node", None)
+    data["node_tree"].pop("active_texture", None)
+    BlMaterial.load(data, client)
+    check(len(client.node_tree.nodes) == len(host.node_tree.nodes),
+          "un dump anterior al parche carga sin error")
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -435,7 +529,10 @@ def main():
     if not hasattr(bpy.types.ID, "uuid"):
         bpy.types.ID.uuid = bpy.props.StringProperty(name="UUID", default="")
     from multi_user.bl_types.bl_action import BlAction
+    from multi_user.bl_types.bl_material import BlMaterial
+    from multi_user.bl_types.bl_node_group import BlNodeGroup
     from multi_user.bl_types.bl_object import BlObject
+    from multi_user.bl_types.bl_world import BlWorld
 
     try:
         bone_props(bpy, BlObject)
@@ -444,6 +541,7 @@ def main():
         action_constraint(bpy, BlObject, BlAction)
         curve_shape_keys(bpy, BlObject)
         influence_curves(bpy, BlObject)
+        active_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")
