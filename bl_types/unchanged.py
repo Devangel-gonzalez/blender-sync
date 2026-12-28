@@ -57,7 +57,7 @@ def same(current, incoming, ignore=()) -> bool:
 
 
 @lru_cache(maxsize=None)
-def _state(rna_type) -> frozenset:
+def read_only(rna_type) -> frozenset:
     """Properties that Blender fills in by itself, so loading cannot change
     them. Arrays are left out: a few have a setter of their own."""
     return frozenset(
@@ -72,7 +72,7 @@ def stack_holds(stack, dump, incoming: list) -> bool:
     try:
         current = dump(stack)
         return len(current) == len(incoming) and all(
-            same(a, b, _state(type(item)) | {"active", "is_active"})
+            same(a, b, read_only(type(item)) | {"active", "is_active"})
             for item, a, b in zip(stack, current, incoming))
     except Exception as e:
         logging.debug(f"Cannot compare before loading: {e!r}")

@@ -28,6 +28,8 @@ from replication.interface import session
 
 from . import live_sync, shared_data, utils
 from .bl_types.bl_image import packed_looks_unchanged
+from .bl_types.bl_object import keeping_pose
+from .bl_types.edits import edits
 
 # Throttles the depsgraph-batch diagnostic in on_scene_update to one line per
 # second; the handler itself fires on every evaluated change.
@@ -53,6 +55,17 @@ _evaluated_frames = {}
 _deferred = {}
 _deferred_scene_graph = False
 _last_frame_change = 0.0
+
+# Objects and armatures reported while something is selected, still to be
+# compared with their last commit: uuid -> whether the live channel carries
+# their transform.
+_reported = {}
+# Those of them whose mesh, curve... was sent too: applying the transform
+# (Ctrl+A) changes both, and one without the other would be wrong.
+_reshaped = set()
+_last_report = 0.0
+# The one being compared: its uuid and the steps left.
+_comparing = None
 
 
 def sanitize_deps_graph(remove_nodes: bool = False):
@@ -271,6 +284,8 @@ def publish(datablocks, distant_uuids=()):
     host_peer = live_sync.is_host()
     streaming = live_sync.is_streaming()
 
+    reported, sent = [], set()
+
     # Main processing loop
     for original_obj in datablocks:
         update_uuid = getattr(original_obj, 'uuid', None)
@@ -307,10 +322,13 @@ def publish(datablocks, distant_uuids=()):
                         #    first slot / first keyframes (reference unchanged).
                         # Without this the new/updated Action never reaches
                         # viewers until pose mode ends (OBS-F1D-01 / VP-23 B,C).
+                        # Any other edit is looked for later: see
+                        # publish_edits.
                         ad = getattr(original_obj, 'animation_data', None)
                         cur = getattr(ad, 'action', None) if ad is not None else None
                         if cur is None:
                             # No Action: nothing to hand off (scenario A).
+                            reported.append(original_obj)
                             continue
                         cur_uuid = getattr(cur, 'uuid', None)
                         slot_handle = getattr(ad, 'action_slot_handle', None)
@@ -323,6 +341,7 @@ def publish(datablocks, distant_uuids=()):
                                 f"{'armature' if is_armature else 'object'} "
                                 f"'{getattr(original_obj, 'name', '?')}' "
                                 f"while streaming (Action/slot unchanged)")
+                            reported.append(original_obj)
                             continue
                         _stream_action_cache[update_uuid] = key
                         logging.info(
@@ -343,24 +362,9 @@ def publish(datablocks, distant_uuids=()):
 
                 # ==========================================
 
-                if node.state == UP:
-                    try:
-                        state_before = node.state
-                        porcelain.commit(session.repository, node.uuid)
-                        if node.state != state_before:
-                            logging.info(
-                                f"Live Sync: committed "
-                                f"{(node.data or {}).get('type_id')} "
-                                f"{node.uuid} "
-                                f"(state {state_before} -> {node.state})")
-                        porcelain.push(session.repository,
-                                       'origin', node.uuid)
-                    except ReferenceError:
-                        logging.debug(f"Reference error {node.uuid}")
-                    except ContextError as e:
-                        logging.debug(e)
-                    except Exception as e:
-                        logging.error(e)
+                _reported.pop(update_uuid, None)
+                if send(node):
+                    sent.add(update_uuid)
             else:
                 continue
         elif isinstance(original_obj, bpy.types.Scene):
@@ -369,6 +373,142 @@ def publish(datablocks, distant_uuids=()):
                 scn_uuid = porcelain.add(session.repository, scene)
                 porcelain.commit(session.repository, scn_uuid)
                 porcelain.push(session.repository, 'origin', scn_uuid)
+
+    for datablock in reported:
+        report(datablock)
+        if data_uuid(datablock) in sent:
+            _reshaped.add(datablock.uuid)
+
+
+def send(node) -> bool:
+    """Commit and push a datablock. Whether it had changed."""
+    if node.state != UP:
+        return False
+    committed = False
+    try:
+        state_before = node.state
+        porcelain.commit(session.repository, node.uuid)
+        committed = node.state != state_before
+        if committed:
+            logging.info(
+                f"Live Sync: committed "
+                f"{(node.data or {}).get('type_id')} "
+                f"{node.uuid} "
+                f"(state {state_before} -> {node.state})")
+        porcelain.push(session.repository,
+                       'origin', node.uuid)
+    except ReferenceError:
+        logging.debug(f"Reference error {node.uuid}")
+    except ContextError as e:
+        logging.debug(e)
+    except Exception as e:
+        logging.error(e)
+    return committed
+
+
+def report(datablock):
+    """Have the datablock compared with its last commit, once Blender rests.
+
+    Blender does not tell a pose from an edit of the object (SRS 6.1)."""
+    global _last_report, _comparing
+    uuid = datablock.uuid
+    _reported[uuid] = _reported.get(uuid, False) or live_sync.is_live(datablock)
+    _last_report = time.monotonic()
+    if _comparing and _comparing[0] == uuid:
+        _comparing = None
+    if not bpy.app.timers.is_registered(publish_edits):
+        bpy.app.timers.register(
+            publish_edits, first_interval=FRAME_SETTLE_TIME)
+
+
+def publish_edits():
+    """Timer: send the reported objects that were edited, not only posed or
+    moved, comparing them in short steps."""
+    global _comparing
+    if not session or session.state != STATE_ACTIVE:
+        forget_reported()
+        return None
+
+    remaining = (max(_last_report, _last_frame_change) + FRAME_SETTLE_TIME
+                 - time.monotonic())
+    if remaining > 0:
+        return remaining
+    if live_sync.interactive_transform_active() is not None:
+        return FRAME_SETTLE_TIME
+
+    start = time.monotonic()
+    while _reported:
+        if _comparing is None:
+            uuid = next_reported()
+            if uuid is None:
+                return FRAME_SETTLE_TIME
+            node = session.repository.graph.get(uuid)
+            if not node or not node.instance or not node.data:
+                del _reported[uuid]
+                continue
+            _comparing = (uuid, edits(
+                node.instance, node.data,
+                _reported[uuid] and uuid not in _reshaped))
+        uuid, steps = _comparing
+        try:
+            edited = next(steps, None)
+        except Exception as e:
+            # Reading it failed: committing it says what is wrong with it.
+            logging.debug(f"Cannot compare {uuid}: {e!r}")
+            edited = True
+        if edited is not False:
+            live = _reported.pop(uuid) and uuid not in _reshaped
+            _reshaped.discard(uuid)
+            _comparing = None
+            if edited:
+                send_edit(session.repository.graph.get(uuid), live)
+        if time.monotonic() - start > DEFERRED_STEP_TIME:
+            return 0.0
+    return None
+
+
+def next_reported():
+    """The next to compare, armatures first. Not one being edited, which can't
+    be read: it waits."""
+    waiting = None
+    for uuid in _reported:
+        node = session.repository.graph.get(uuid)
+        instance = node.instance if node else None
+        try:
+            if isinstance(instance, bpy.types.Armature):
+                if not instance.is_editmode:
+                    return uuid
+            elif instance is None or instance.mode != 'EDIT':
+                waiting = waiting or uuid
+        except ReferenceError:
+            return uuid
+    return waiting
+
+
+def send_edit(node, live: bool):
+    if node is None:
+        return
+    with keeping_pose(node.uuid, transform=live):
+        if send(node) and isinstance(node.instance, bpy.types.Armature):
+            _reshaped.update(
+                uuid for uuid in _reported
+                if data_uuid(session.repository.graph[uuid].instance)
+                == node.uuid)
+
+
+def data_uuid(datablock):
+    """The uuid of the mesh, curve, armature... that an object shows."""
+    try:
+        return getattr(getattr(datablock, 'data', None), 'uuid', None)
+    except ReferenceError:
+        return None
+
+
+def forget_reported():
+    global _comparing
+    _reported.clear()
+    _reshaped.clear()
+    _comparing = None
 
 
 def publish_scene_graph(scene_graph_changed: bool):
@@ -475,8 +615,11 @@ def resolve_deps_graph(dummy):
     A future solution should be to avoid storing dataclock reference...
 
     """
+    global _comparing
     # An undo can move the frame, and what it restores has to be sent.
     _evaluated_frames.clear()
+    # The datablocks are other ones now.
+    _comparing = None
 
     if session and session.state == STATE_ACTIVE:
         sanitize_deps_graph(remove_nodes=True)

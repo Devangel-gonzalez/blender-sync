@@ -50,6 +50,10 @@ P5-06: the way bones are drawn, the handle types of Bezier splines and the
 extrapolation and mute of animation curves arrive. A finished transform does
 not count as running, and the live overlay always removes its keyframes.
 
+P5-07 (SRS 6.1): the edits of an object are sent also while something is
+selected. A pose or a transform is not one of them, nor what the animation and
+the drivers write.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -1944,6 +1948,358 @@ def overlay_keys(bpy, BlAction, BlObject, live_sync):
     purge_actions(bpy)
 
 
+def drive(owner, name, rig):
+    """Have the property follow the position of the ctl bone."""
+    driver = owner.driver_add(name).driver
+    driver.type = 'SUM'
+    source = driver.variables.new()
+    source.targets[0].id = rig
+    source.targets[0].data_path = 'pose.bones["ctl"].location.x'
+
+
+def edit_scene(bpy):
+    """A rig and a mesh bound to it, with something of each kind to edit."""
+    purge_actions(bpy)
+    rig = fresh_rig(bpy)
+    scene = bpy.context.scene
+    ctl, thigh = rig.pose.bones["ctl"], rig.pose.bones["thigh"]
+    ctl["slider"], ctl["keyed"] = 0.5, 0.5
+    follow = thigh.constraints.new('COPY_ROTATION')
+    follow.target, follow.subtarget = rig, "ctl"
+    driven = thigh.constraints.new('COPY_SCALE')
+    drive(driven, "influence", rig)
+    space = rig.pose.bones["leg"].constraints.new('ARMATURE')
+    for bone in ("ctl", "thigh"):
+        target = space.targets.new()
+        target.target, target.subtarget = rig, bone
+    drive(space.targets[1], "weight", rig)
+    action, _ = action_with_curves(
+        bpy, "rig", [('pose.bones["ctl"]["keyed"]', 0)])
+    rig.animation_data.action = action
+    rig.animation_data.action_slot = action.slots[0]
+
+    mesh = bpy.data.meshes.new("skin")
+    mesh.from_pydata([(x, 0, 0) for x in range(1200)], [], [])
+    skin = bpy.data.objects.new("skin", mesh)
+    scene.collection.objects.link(skin)
+    skin.parent = rig
+    skin.modifiers.new("Armature", 'ARMATURE').object = rig
+    group = skin.vertex_groups.new(name="thigh")
+    group.add(range(1200), 0.5, 'REPLACE')
+    for name in ("Basis", "free", "driven"):
+        skin.shape_key_add(name=name)
+    drive(mesh.shape_keys.key_blocks["driven"], "value", rig)
+    bpy.context.view_layer.update()
+    return rig, skin
+
+
+def told_edits(bpy, BlObject, BlArmature):
+    """What is, and what is not, an edit of an object."""
+    from multi_user.bl_types.edits import edits
+    section("P5-07: que es una edicion de un objeto")
+    rig, skin = edit_scene(bpy)
+    ctl, thigh = rig.pose.bones["ctl"], rig.pose.bones["thigh"]
+    keys = skin.data.shape_keys.key_blocks
+    space = rig.pose.bones["leg"].constraints[0]
+    impl = {rig: BlObject, skin: BlObject, rig.data: BlArmature}
+
+    def edited(datablock, change, live=False):
+        last = stamp(impl[datablock].dump(datablock))
+        change()
+        bpy.context.view_layer.update()
+        return any(edits(datablock, last, live))
+
+    def put(owner, name, value):
+        return lambda: setattr(owner, name, value)
+
+    for datablock in impl:
+        check(not edited(datablock, lambda: None),
+              f"{datablock.name}: sin tocarlo, nada")
+
+    # Not edits.
+    check(not edited(rig, put(ctl, "location", (0.7, 0, 0))),
+          "posar un hueso no lo es, ni lo que mueve con drivers")
+    check(abs(keys["driven"].value - 0.7) < 1e-4
+          and abs(thigh.constraints[1].influence - 0.7) < 1e-4
+          and abs(space.targets[1].weight - 0.7) < 1e-4,
+          "(los drivers se movieron)")
+    check(not edited(skin, put(ctl, "location", (0.2, 0, 0))),
+          "ni la malla que deforma, aunque cambie una shape key con driver")
+    check(not edited(rig, lambda: ctl.__setitem__("keyed", 0.9)),
+          "ni una propiedad que escribe la animacion")
+    check(not edited(rig, put(rig, "location", (3, 0, 0))),
+          "ni mover un objeto animado")
+    check(not edited(skin, put(skin, "location", (3, 0, 0)), live=True),
+          "ni mover un objeto que ya va por el canal en vivo")
+    check(edited(skin, put(skin, "location", (4, 0, 0))),
+          "mover otro objeto sin animacion si lo es")
+
+    # Edits.
+    def driver_edit():
+        rig.animation_data.drivers[0].driver.expression = "var * 2"
+        rig.animation_data.drivers[0].driver.type = 'SCRIPTED'
+
+    for label, datablock, change in (
+            ("un constraint de hueso nuevo", rig,
+             lambda: ctl.constraints.new('LIMIT_SCALE')),
+            ("la influencia de un constraint", rig,
+             put(thigh.constraints[0], "influence", 0.3)),
+            ("el peso de un destino", rig,
+             put(space.targets[0], "weight", 0.3)),
+            ("una propiedad de hueso", rig,
+             lambda: ctl.__setitem__("slider", 0.8)),
+            ("una propiedad de hueso nueva", rig,
+             lambda: ctl.__setitem__("nueva", 1)),
+            ("el modo de rotacion", rig, put(ctl, "rotation_mode", 'XYZ')),
+            ("la forma de un hueso", rig, put(ctl, "custom_shape", skin)),
+            ("bloquear un canal de IK", rig, put(thigh, "lock_ik_x", True)),
+            ("un driver", rig, driver_edit),
+            ("dejar el objeto sin Action", rig,
+             put(rig.animation_data, "action", None)),
+            ("la visualizacion", rig, put(rig, "show_in_front", True)),
+            ("un hueso que no deforma", rig.data,
+             put(rig.data.bones["ctl"], "use_deform", False)),
+            ("el nombre", skin, put(skin, "name", "otro")),
+            ("el color", skin, put(skin, "color", (1, 0, 0, 1))),
+            ("no renderizar", skin, put(skin, "hide_render", True)),
+            ("un modificador nuevo", skin,
+             lambda: skin.modifiers.new("Subsurf", 'SUBSURF')),
+            ("un valor de modificador", skin,
+             lambda: setattr(skin.modifiers["Subsurf"], "levels", 3)),
+            ("el orden de los modificadores", skin,
+             lambda: skin.modifiers.move(0, 1)),
+            ("quitar un modificador", skin,
+             lambda: skin.modifiers.remove(skin.modifiers["Subsurf"])),
+            ("un constraint de objeto", skin,
+             lambda: skin.constraints.new('LIMIT_LOCATION')),
+            ("quitarlo", skin,
+             lambda: skin.constraints.remove(skin.constraints[0])),
+            ("un peso", skin,
+             lambda: skin.vertex_groups[0].add([1100], 0.25, 'REPLACE')),
+            ("un grupo de vertices", skin,
+             lambda: skin.vertex_groups.new(name="otro")),
+            ("el valor de una shape key", skin,
+             put(keys["free"], "value", 0.4)),
+            ("la forma de una shape key", skin,
+             lambda: setattr(keys["free"].data[7], "co", (0, 0, 5))),
+            ("quitar una shape key", skin,
+             lambda: skin.shape_key_remove(keys["free"])),
+            ("quitar el padre", skin, put(skin, "parent", None))):
+        check(edited(datablock, change), f"si lo es: {label}")
+        check(not edited(datablock, lambda: None), "   y no se repite")
+    purge_actions(bpy)
+
+
+def selected_edits(bpy, BlObject):
+    """The Host sends them while something is selected, and only them."""
+    from types import SimpleNamespace
+
+    from multi_user import handlers, live_sync
+    from multi_user.bl_types import edits
+    from replication import porcelain
+    from replication.constants import COMMITED, STATE_ACTIVE, UP
+    section("P5-07: editar con algo seleccionado")
+    rig, skin = edit_scene(bpy)
+    ctl = rig.pose.bones["ctl"]
+    mesh = bpy.data.meshes.new("box")
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    box = bpy.data.objects.new("box", mesh)
+    bpy.context.scene.collection.objects.link(box)
+    scene = bpy.context.scene
+    scene.uuid = "not-in-the-session"
+    datablocks = (rig.animation_data.action, rig.data, rig, mesh, skin, box)
+    repository, nodes = host_repository(datablocks)
+    data = {node.uuid: node for node in nodes}
+    sent = []
+
+    def push(repo, remote, uuid, force=False):
+        if repo.graph[uuid].state == COMMITED:
+            sent.append(repo.graph[uuid].instance.name)
+            repo.graph[uuid].state = UP
+
+    engine = live_sync.engine
+    real = (handlers.session, live_sync.is_host, porcelain.push,
+            porcelain.purge_orphan_nodes, live_sync.interactive_transform_active,
+            handlers.DEFERRED_STEP_TIME)
+    handlers.session = SimpleNamespace(
+        state=STATE_ACTIVE, repository=repository)
+    live_sync.is_host = lambda: True
+    porcelain.push = push
+    porcelain.purge_orphan_nodes = lambda repo: None
+    bpy.app.handlers.depsgraph_update_post.append(handlers.on_scene_update)
+
+    def select(*objects, pose=False):
+        engine.streamer.state = (
+            live_sync.INTERACTING if pose else live_sync.IDLE)
+        engine.object_streamer._objects = {
+            obj.uuid: {} for obj in objects}
+        engine.object_streamer.state = (
+            live_sync.INTERACTING if objects else live_sync.IDLE)
+
+    def rest():
+        """Blender has rested long enough: run the timer until it ends."""
+        handlers._last_report -= handlers.FRAME_SETTLE_TIME
+        handlers._last_frame_change -= handlers.FRAME_SETTLE_TIME
+        steps = 0
+        while handlers._reported and steps < 5000:
+            if handlers.publish_edits():
+                break
+            steps += 1
+        return steps
+
+    def after(change, *tagged):
+        """Names of what is sent when Blender reports the change."""
+        sent.clear()
+        change()
+        for datablock in tagged:
+            datablock.update_tag()
+        bpy.context.view_layer.update()
+        rest()
+        return sorted(sent)
+
+    try:
+        handlers.track_frame(scene)
+        select(pose=True)
+        # The first report of an Action sends its object, as before.
+        after(lambda: None, rig)
+
+        with Counter(BlObject, 'dump') as whole:
+            names = after(lambda: setattr(ctl, "location", (0.4, 0, 0)),
+                          rig, skin, rig.data)
+        check(names == [] and whole.calls == 0,
+              f"soltar una pose no envia nada, ni lee nada entero: {names}")
+
+        rig.data.update_tag(), rig.update_tag(), skin.update_tag()
+        bpy.context.view_layer.update()
+        handlers.DEFERRED_STEP_TIME = 0
+        with Counter(edits, 'dump_pose_bone') as bones, \
+                Counter(edits, 'dump_point_weights') as weights:
+            steps = rest()
+        handlers.DEFERRED_STEP_TIME = real[-1]
+        check(steps > bones.calls + weights.calls and bones.calls == 3
+              and weights.calls == 3,
+              f"lo compara en pasos cortos: {steps} pasos")
+
+        names = after(lambda: ctl.constraints.new('LIMIT_SCALE'))
+        kept = data[rig.uuid].data["pose"]["bones"]["ctl"]
+        check(names == ["rig"] and len(kept["constraints"]) == 1,
+              f"un constraint de hueso se envia al momento: {names}")
+        check(kept["location"][0] != ctl.location.x,
+              "sin la pose, que no tiene keyframe")
+        check(after(lambda: None, rig) == [], "y no se repite")
+        check(after(lambda: setattr(rig.data.bones["ctl"], "use_deform",
+                                    False), rig.data) == [rig.data.name],
+              "un ajuste de hueso de la armadura se envia")
+        check(after(lambda: skin.modifiers.new("S", 'SUBSURF')) == ["skin"],
+              "un modificador de otro objeto se envia")
+
+        select(box)
+        check(after(lambda: setattr(box, "location", (2, 0, 0))) == [],
+              "mover el objeto seleccionado no se envia")
+        names = after(lambda: setattr(box, "display_type", 'WIRE'))
+        moved = data[box.uuid].data["transforms"]["matrix_basis"][0][3]
+        check(names == ["box"] and moved == 0
+              and data[box.uuid].data["display_type"] == 'WIRE',
+              f"su visualizacion si, sin el movimiento: {names} {moved}")
+        check(after(lambda: setattr(skin, "location", (1, 0, 0))) == ["skin"],
+              "mover uno que no lo esta se envia")
+
+        sent.clear()
+        box.show_name = True
+        bpy.context.view_layer.update()
+        select()
+        rest()
+        check(sent == ["box"]
+              and data[box.uuid].data["transforms"]["matrix_basis"][0][3] == 0,
+              "deseleccionar antes de que se envie no lo pierde")
+        select(box)
+
+        def apply_transform():
+            mesh.transform(box.matrix_basis)
+            mesh.update()
+            box.matrix_basis.identity()
+            box.location.y = 0.5
+        names = after(apply_transform, mesh, box)
+        moved = data[box.uuid].data["transforms"]["matrix_basis"]
+        check(names == ["box", "box"] and moved[1][3] == 0.5,
+              f"aplicar la transformacion envia malla y objeto: {names}")
+
+        def set_parent():
+            box.parent = skin
+            box.location = (0, 0, 7)
+        names = after(set_parent)
+        moved = data[box.uuid].data["transforms"]["matrix_basis"]
+        check(names == ["box"] and moved[2][3] == 7,
+              "un padre nuevo va con su transformacion")
+
+        sent.clear()
+        live_sync.interactive_transform_active = lambda: True
+        box.show_axis = True
+        handlers.publish([box])
+        handlers._last_report -= 1
+        check(handlers.publish_edits() == handlers.FRAME_SETTLE_TIME
+              and sent == [], "en mitad de un arrastre no se envia")
+        live_sync.interactive_transform_active = real[4]
+        rest()
+        check(sent == ["box"], "y al soltar si")
+
+        sent.clear()
+        box.show_wire = True
+        bpy.context.view_layer.update()
+        check(0 < handlers.publish_edits() <= handlers.FRAME_SETTLE_TIME
+              and sent == [], "mientras un valor cambia, espera")
+        handlers._last_frame_change = handlers._last_report + 1
+        handlers._last_report -= 1
+        check(handlers.publish_edits() > 0 and sent == [],
+              "y mientras cambia el fotograma")
+        handlers._last_frame_change = 0.0
+        rest()
+
+        sent.clear()
+        bpy.context.view_layer.objects.active = box
+        bpy.ops.object.mode_set(mode='EDIT')
+        select(skin)
+        handlers.report(box)
+        skin.show_name = True
+        bpy.context.view_layer.update()
+        rest()
+        check(sent == ["skin"] and box.uuid in handlers._reported,
+              "un objeto en modo edicion espera sin parar a los demas")
+        bpy.ops.object.mode_set(mode='OBJECT')
+
+        handlers.report(rig)
+        handlers._last_report -= 1
+        handlers.DEFERRED_STEP_TIME = 0
+        handlers.publish_edits()
+        handlers.DEFERRED_STEP_TIME = real[-1]
+        running = handlers._comparing is not None
+        handlers.resolve_deps_graph(None)
+        check(running and handlers._comparing is None and handlers._reported,
+              "un deshacer hace empezar la comparacion de nuevo")
+
+        handlers.session.state = 0
+        check(handlers.publish_edits() is None and not handlers._reported,
+              "al terminar la sesion se olvida lo pendiente")
+        handlers.session.state = STATE_ACTIVE
+
+        live_sync.is_host = lambda: False
+        box.show_axis = False
+        bpy.context.view_layer.update()
+        check(not handlers._reported, "el Cliente no compara nada")
+    finally:
+        bpy.app.handlers.depsgraph_update_post.remove(handlers.on_scene_update)
+        (handlers.session, live_sync.is_host, porcelain.push,
+         porcelain.purge_orphan_nodes, live_sync.interactive_transform_active,
+         handlers.DEFERRED_STEP_TIME) = real
+        engine.object_streamer.reset()
+        engine.streamer.reset()
+        handlers.forget_reported()
+        handlers._stream_action_cache.clear()
+        handlers._evaluated_frames.clear()
+        scene.uuid = ""
+    purge_actions(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1991,6 +2347,8 @@ def main():
         curve_switches(bpy, BlAction, BlObject)
         finished_transform(live_sync)
         overlay_keys(bpy, BlAction, BlObject, live_sync)
+        told_edits(bpy, BlObject, BlArmature)
+        selected_edits(bpy, BlObject)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")

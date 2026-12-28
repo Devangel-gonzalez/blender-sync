@@ -46,6 +46,16 @@ SHAPEKEY_BLOCK_ATTR = [
     "slider_max",
 ]
 
+# What the live channel carries.
+CHANNELS = frozenset((
+    "location", "scale", "rotation_quaternion", "rotation_axis_angle",
+    "rotation_euler"))
+PARENTING = ("parent_uid", "parent_type", "parent_bone")
+
+# uuids of the objects whose pose is not to be committed -> whether their
+# transform is not either.
+_held = {}
+
 SUPPORTED_GEOMETRY_NODE_PARAMETERS = (int, str, float)
 NODE_SOCKET_ID = [
     "NodeSocketCollection",
@@ -374,16 +384,23 @@ def dump_vertex_groups(src_object: bpy.types.Object) -> dict:
         )
         return None
 
-    points_attr = (
-        "vertices" if isinstance(src_object.data, bpy.types.Mesh) else "points"
-    )
     return {
         "names": [vg.name for vg in src_object.vertex_groups],
-        "weights": [
-            [(vg.group, vg.weight) for vg in point.groups]
-            for point in getattr(src_object.data, points_attr)
-        ],
+        "weights": dump_point_weights(weighted_points(src_object)),
     }
+
+
+def weighted_points(src_object: bpy.types.Object):
+    """The points that hold the weights, or None if they are not supported."""
+    if isinstance(src_object.data, bpy.types.GreasePencil):
+        return None
+    if isinstance(src_object.data, bpy.types.Mesh):
+        return src_object.data.vertices
+    return getattr(src_object.data, "points", None)
+
+
+def dump_point_weights(points) -> list:
+    return [[(vg.group, vg.weight) for vg in point.groups] for point in points]
 
 
 def vertex_groups_hold(
@@ -454,15 +471,7 @@ def dump_curve_key_points(key: bpy.types.ShapeKey) -> list:
     return points
 
 
-def dump_shape_keys(target_key: bpy.types.Key) -> dict:
-    """Dump the target shape_keys datablock to a dict using numpy
-
-    :param dumped_key: target key datablock
-    :type dumped_key: bpy.types.Key
-    :return: dict
-    """
-
-    dumped_key_blocks = []
+def dump_key_block(key: bpy.types.ShapeKey) -> dict:
     dumper = Dumper()
     dumper.include_filter = [
         "name",
@@ -471,18 +480,26 @@ def dump_shape_keys(target_key: bpy.types.Key) -> dict:
         "slider_min",
         "slider_max",
     ]
-    for key in target_key.key_blocks:
-        dumped_key_block = dumper.dump(key)
-        dumped_key_block["data"] = np_dump_collection(key.data, ["co"])
-        if isinstance(target_key.user, bpy.types.Curve):
-            dumped_key_block["curve_points"] = dump_curve_key_points(key)
-        dumped_key_block["relative_key"] = key.relative_key.name
-        dumped_key_blocks.append(dumped_key_block)
+    dumped = dumper.dump(key)
+    dumped["data"] = np_dump_collection(key.data, ["co"])
+    if isinstance(key.id_data.user, bpy.types.Curve):
+        dumped["curve_points"] = dump_curve_key_points(key)
+    dumped["relative_key"] = key.relative_key.name
+    return dumped
+
+
+def dump_shape_keys(target_key: bpy.types.Key) -> dict:
+    """Dump the target shape_keys datablock to a dict using numpy
+
+    :param dumped_key: target key datablock
+    :type dumped_key: bpy.types.Key
+    :return: dict
+    """
 
     return {
         "reference_key": target_key.reference_key.name,
         "use_relative": target_key.use_relative,
-        "key_blocks": dumped_key_blocks,
+        "key_blocks": [dump_key_block(key) for key in target_key.key_blocks],
         "animation_data": dump_animation_data(target_key),
     }
 
@@ -932,6 +949,212 @@ def load_modifiers(dumped_modifiers: list, modifiers: bpy.types.bpy_prop_collect
                     )
 
 
+def dump_pose_bone(bone: bpy.types.PoseBone) -> dict:
+    dumper = Dumper()
+    if bone.rotation_mode == "QUATERNION":
+        rotation = "rotation_quaternion"
+    elif bone.rotation_mode == "AXIS_ANGLE":
+        rotation = "rotation_axis_angle"
+    else:
+        rotation = "rotation_euler"
+    dumper.include_filter = [
+        "rotation_mode",
+        "location",
+        "scale",
+        "custom_shape",
+        "use_custom_shape_bone_size",
+        "custom_shape_scale_xyz",
+        "custom_shape_translation",
+        "custom_shape_rotation_euler",
+        "custom_shape_wire_width",
+        "use_transform_at_custom_shape",
+        "use_transform_around_custom_shape",
+        "hide",
+        # DD-48 (PRE-02) grupo F: bloque IK (pose)
+        "lock_ik_x",
+        "lock_ik_y",
+        "lock_ik_z",
+        "ik_stretch",
+        "use_ik_limit_x",
+        "use_ik_limit_y",
+        "use_ik_limit_z",
+        "ik_min_x",
+        "ik_min_y",
+        "ik_min_z",
+        "ik_max_x",
+        "ik_max_y",
+        "ik_max_z",
+        "ik_stiffness_x",
+        "ik_stiffness_y",
+        "ik_stiffness_z",
+        "ik_rotation_weight",
+        "ik_linear_weight",
+        "use_ik_rotation_control",
+        "use_ik_linear_control",
+        # DD-48 enmienda B: overrides bbone de pose (ease in/out)
+        "bbone_easein",
+        "bbone_easeout",
+        rotation,
+    ]
+    dumped = dumper.dump(bone)
+
+    override = bone.custom_shape_transform
+    dumped["custom_shape_transform"] = (
+        override.name if override else "")
+
+    # DD-48 enmienda B: pila completa de constraints de pose (lista con
+    # type + datos), no el dict del Dumper generico (que no se reconstruia).
+    dumped["constraints"] = dump_constraints(bone.constraints)
+
+    # DD-48 errata e: propiedades personalizadas que leen los drivers.
+    dumped["custom_properties"] = dump_custom_properties(bone)
+    return dumped
+
+
+def dump_settings(datablock: bpy.types.Object) -> dict:
+    """What an object holds, except the parts that take long to read: see
+    BlObject.dump."""
+    dumper = Dumper()
+    dumper.depth = 1
+    dumper.include_filter = [
+        "name",
+        "rotation_mode",
+        "data",
+        "library",
+        "empty_display_type",
+        "empty_display_size",
+        "empty_image_offset",
+        "empty_image_depth",
+        "empty_image_side",
+        "show_empty_image_orthographic",
+        "show_empty_image_perspective",
+        "show_empty_image_only_axis_aligned",
+        "use_empty_image_alpha",
+        "color",
+        "instance_collection",
+        "instance_type",
+        "lock_location",
+        "lock_rotation",
+        "lock_scale",
+        "hide_render",
+        "display_type",
+        "display_bounds_type",
+        "show_bounds",
+        "show_name",
+        "show_axis",
+        "show_wire",
+        "show_all_edges",
+        "show_texture_space",
+        "show_in_front",
+        "type",
+        "parent_type",
+        "parent_bone",
+        "track_axis",
+        "up_axis",
+    ]
+
+    data = dumper.dump(datablock)
+    dumper.include_filter = [
+        "matrix_parent_inverse",
+        "matrix_local",
+        "matrix_basis",
+    ]
+    data["transforms"] = dumper.dump(datablock)
+    dumper.include_filter = [
+        "show_shadows",
+    ]
+    data["display"] = dumper.dump(datablock.display)
+
+    data["data_uuid"] = getattr(datablock.data, "uuid", None)
+
+    # PARENTING
+    if datablock.parent:
+        data["parent_uid"] = (datablock.parent.uuid, datablock.parent.name)
+
+    gp_modifiers = getattr(datablock, "grease_pencil_modifiers", None)
+
+    if gp_modifiers:
+        dumper.include_filter = None
+        dumper.depth = 1
+        gp_modifiers_data = data["grease_pencil_modifiers"] = {}
+
+        for index, modifier in enumerate(gp_modifiers):
+            gp_mod_data = gp_modifiers_data[modifier.name] = dict()
+            gp_mod_data.update(dumper.dump(modifier))
+
+            if hasattr(modifier, "use_custom_curve") and modifier.use_custom_curve:
+                curve_dumper = Dumper()
+                curve_dumper.depth = 5
+                curve_dumper.include_filter = ["curves", "points", "location"]
+                gp_mod_data["curve"] = curve_dumper.dump(modifier.curve)
+
+    object_data = datablock.data
+    #  SKIN VERTICES
+    if hasattr(object_data, "skin_vertices") and object_data.skin_vertices:
+        skin_vertices = list()
+        for skin_data in object_data.skin_vertices:
+            skin_vertices.append(np_dump_collection(skin_data.data, SKIN_DATA))
+        data["skin_vertices"] = skin_vertices
+
+    # CYCLE SETTINGS
+    if hasattr(datablock, "cycles_visibility"):
+        dumper.include_filter = [
+            "camera",
+            "diffuse",
+            "glossy",
+            "transmission",
+            "scatter",
+            "shadow",
+        ]
+        data["cycles_visibility"] = dumper.dump(datablock.cycles_visibility)
+
+    # PHYSICS
+    data.update(dump_physics(datablock))
+
+    return data
+
+
+@contextmanager
+def keeping_pose(uuid: str, transform: bool):
+    """Leave the pose of an object, and its `transform` too, out of what is
+    committed: without a keyframe they are not final (SRS 5.4 and 5.12)."""
+    _held[uuid] = transform
+    try:
+        yield
+    finally:
+        del _held[uuid]
+
+
+def without_held(last: dict, current: dict) -> dict:
+    """The data to commit: with the pose and transform of the last commit, if
+    the object is in keeping_pose."""
+    transform = _held.get(current.get("uuid"))
+    if transform is None or not last:
+        return current
+    current = dict(current)
+
+    # A new parent and the transform under it are one edit.
+    if transform and all(
+            current.get(key) == last.get(key) for key in PARENTING):
+        kept = last.get("transforms", {})
+        current["transforms"] = dict(
+            current["transforms"],
+            **{key: kept[key] for key in ("matrix_basis", "matrix_local")
+               if key in kept})
+
+    if "pose" in current and "pose" in last:
+        known = last["pose"]["bones"]
+        bones = {}
+        for name, bone in current["pose"]["bones"].items():
+            before = known.get(name)
+            if before and before["rotation_mode"] == bone["rotation_mode"]:
+                bone = dict(bone, **{key: before[key]
+                                     for key in CHANNELS & before.keys()})
+            bones[name] = bone
+        current["pose"] = {"bones": bones}
+    return current
+
+
 class BlObject(ReplicatedDatablock):
     use_delta = True
 
@@ -1119,85 +1342,13 @@ class BlObject(ReplicatedDatablock):
             else:
                 raise ContextError("Object is in edit-mode.")
 
-        dumper = Dumper()
-        dumper.depth = 1
-        dumper.include_filter = [
-            "name",
-            "rotation_mode",
-            "data",
-            "library",
-            "empty_display_type",
-            "empty_display_size",
-            "empty_image_offset",
-            "empty_image_depth",
-            "empty_image_side",
-            "show_empty_image_orthographic",
-            "show_empty_image_perspective",
-            "show_empty_image_only_axis_aligned",
-            "use_empty_image_alpha",
-            "color",
-            "instance_collection",
-            "instance_type",
-            "lock_location",
-            "lock_rotation",
-            "lock_scale",
-            "hide_render",
-            "display_type",
-            "display_bounds_type",
-            "show_bounds",
-            "show_name",
-            "show_axis",
-            "show_wire",
-            "show_all_edges",
-            "show_texture_space",
-            "show_in_front",
-            "type",
-            "parent_type",
-            "parent_bone",
-            "track_axis",
-            "up_axis",
-        ]
-
-        data = dumper.dump(datablock)
+        data = dump_settings(datablock)
         data["animation_data"] = dump_animation_data(datablock)
-        dumper.include_filter = [
-            "matrix_parent_inverse",
-            "matrix_local",
-            "matrix_basis",
-        ]
-        data["transforms"] = dumper.dump(datablock)
-        dumper.include_filter = [
-            "show_shadows",
-        ]
-        data["display"] = dumper.dump(datablock.display)
-
-        data["data_uuid"] = getattr(datablock.data, "uuid", None)
-
-        # PARENTING
-        if datablock.parent:
-            data["parent_uid"] = (datablock.parent.uuid, datablock.parent.name)
 
         # MODIFIERS
         modifiers = getattr(datablock, "modifiers", None)
         if hasattr(datablock, "modifiers"):
             data["modifiers"] = dump_modifiers(modifiers)
-
-        gp_modifiers = getattr(datablock, "grease_pencil_modifiers", None)
-
-        if gp_modifiers:
-            dumper.include_filter = None
-            dumper.depth = 1
-            gp_modifiers_data = data["grease_pencil_modifiers"] = {}
-
-            for index, modifier in enumerate(gp_modifiers):
-                gp_mod_data = gp_modifiers_data[modifier.name] = dict()
-                gp_mod_data.update(dumper.dump(modifier))
-
-                if hasattr(modifier, "use_custom_curve") and modifier.use_custom_curve:
-                    curve_dumper = Dumper()
-                    curve_dumper.depth = 5
-                    curve_dumper.include_filter = ["curves", "points", "location"]
-                    gp_mod_data["curve"] = curve_dumper.dump(modifier.curve)
 
         # CONSTRAINTS
         if hasattr(datablock, "constraints"):
@@ -1208,65 +1359,7 @@ class BlObject(ReplicatedDatablock):
             # BONES
             bones = {}
             for bone in datablock.pose.bones:
-                bones[bone.name] = {}
-                dumper.depth = 1
-                if bone.rotation_mode == "QUATERNION":
-                    rotation = "rotation_quaternion"
-                elif bone.rotation_mode == "AXIS_ANGLE":
-                    rotation = "rotation_axis_angle"
-                else:
-                    rotation = "rotation_euler"
-                dumper.include_filter = [
-                    "rotation_mode",
-                    "location",
-                    "scale",
-                    "custom_shape",
-                    "use_custom_shape_bone_size",
-                    "custom_shape_scale_xyz",
-                    "custom_shape_translation",
-                    "custom_shape_rotation_euler",
-                    "custom_shape_wire_width",
-                    "use_transform_at_custom_shape",
-                    "use_transform_around_custom_shape",
-                    "hide",
-                    # DD-48 (PRE-02) grupo F: bloque IK (pose)
-                    "lock_ik_x",
-                    "lock_ik_y",
-                    "lock_ik_z",
-                    "ik_stretch",
-                    "use_ik_limit_x",
-                    "use_ik_limit_y",
-                    "use_ik_limit_z",
-                    "ik_min_x",
-                    "ik_min_y",
-                    "ik_min_z",
-                    "ik_max_x",
-                    "ik_max_y",
-                    "ik_max_z",
-                    "ik_stiffness_x",
-                    "ik_stiffness_y",
-                    "ik_stiffness_z",
-                    "ik_rotation_weight",
-                    "ik_linear_weight",
-                    "use_ik_rotation_control",
-                    "use_ik_linear_control",
-                    # DD-48 enmienda B: overrides bbone de pose (ease in/out)
-                    "bbone_easein",
-                    "bbone_easeout",
-                    rotation,
-                ]
-                bones[bone.name] = dumper.dump(bone)
-
-                override = bone.custom_shape_transform
-                bones[bone.name]["custom_shape_transform"] = (
-                    override.name if override else "")
-
-                # DD-48 enmienda B: pila completa de constraints de pose (lista con
-                # type + datos), no el dict del Dumper generico (que no se reconstruia).
-                bones[bone.name]["constraints"] = dump_constraints(bone.constraints)
-
-                # DD-48 errata e: propiedades personalizadas que leen los drivers.
-                bones[bone.name]["custom_properties"] = dump_custom_properties(bone)
+                bones[bone.name] = dump_pose_bone(bone)
 
             data["pose"] = {"bones": bones}
 
@@ -1279,33 +1372,12 @@ class BlObject(ReplicatedDatablock):
         if hasattr(object_data, "shape_keys") and object_data.shape_keys:
             data["shape_keys"] = dump_shape_keys(object_data.shape_keys)
 
-        #  SKIN VERTICES
-        if hasattr(object_data, "skin_vertices") and object_data.skin_vertices:
-            skin_vertices = list()
-            for skin_data in object_data.skin_vertices:
-                skin_vertices.append(np_dump_collection(skin_data.data, SKIN_DATA))
-            data["skin_vertices"] = skin_vertices
-
-        # CYCLE SETTINGS
-        if hasattr(datablock, "cycles_visibility"):
-            dumper.include_filter = [
-                "camera",
-                "diffuse",
-                "glossy",
-                "transmission",
-                "scatter",
-                "shadow",
-            ]
-            data["cycles_visibility"] = dumper.dump(datablock.cycles_visibility)
-
-        # PHYSICS
-        data.update(dump_physics(datablock))
-
         return data
 
     @staticmethod
     def compute_delta(last_data: dict, current_data: dict) -> Delta:
-        return changes(last_data, current_data)
+        return changes(
+            last_data, without_held(last_data, current_data))
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:

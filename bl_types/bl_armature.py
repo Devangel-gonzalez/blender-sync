@@ -69,43 +69,48 @@ def get_datablock_users(datablock):
     return users
 
 
+REST = [
+    'tail_local',
+    'head_local',
+    'tail_radius',
+    'head_radius',
+    'use_connect',
+    'name',
+    'layers',
+    # DD-48 (PRE-02) grupo A: deformacion y herencia (reposo)
+    'use_deform',
+    'inherit_scale',
+    'use_inherit_rotation',
+    'use_local_location',
+    'use_relative_parent',
+    'use_envelope_multiply',
+    'envelope_distance',
+    'envelope_weight',
+    # DD-48 enmienda B (PRE-02) grupo B-min: bendy bones (reposo)
+    'bbone_segments',
+    'bbone_x',
+    'bbone_z',
+    'bbone_easein',
+    'bbone_easeout',
+]
+
+
+def dump_rest_bone(bone: bpy.types.Bone) -> dict:
+    dumper = Dumper()
+    dumper.include_filter = REST
+    data = dumper.dump(bone)
+    if bone.parent:
+        data['parent'] = bone.parent.name
+    data['roll'] = get_roll(bone)
+    return data
+
+
 def dump_rest(armature: bpy.types.Armature) -> dict:
     """Dump the armature's own properties and the rest state of its bones."""
     dumper = Dumper()
-    dumper.depth = 4
-    dumper.include_filter = [
-        'bones',
-        'tail_local',
-        'head_local',
-        'tail_radius',
-        'head_radius',
-        'use_connect',
-        'parent',
-        'name',
-        'layers',
-        # DD-48 (PRE-02) grupo A: deformacion y herencia (reposo)
-        'use_deform',
-        'inherit_scale',
-        'use_inherit_rotation',
-        'use_local_location',
-        'use_relative_parent',
-        'use_envelope_multiply',
-        'envelope_distance',
-        'envelope_weight',
-        # DD-48 enmienda B (PRE-02) grupo B-min: bendy bones (reposo)
-        'bbone_segments',
-        'bbone_x',
-        'bbone_z',
-        'bbone_easein',
-        'bbone_easeout',
-    ]
+    dumper.include_filter = REST
     data = dumper.dump(armature)
-
-    for bone in armature.bones:
-        if bone.parent:
-            data['bones'][bone.name]['parent'] = bone.parent.name
-        data['bones'][bone.name]['roll'] = get_roll(bone)
-
+    data['bones'] = {bone.name: dump_rest_bone(bone) for bone in armature.bones}
     return data
 
 

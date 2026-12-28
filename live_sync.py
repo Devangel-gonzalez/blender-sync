@@ -2249,6 +2249,12 @@ def is_streaming() -> bool:
                 or engine.object_streamer.state == INTERACTING)
 
 
+def is_live(datablock) -> bool:
+    """Whether the live channel is sending the transform of the object."""
+    return (engine.object_streamer.state == INTERACTING
+            and getattr(datablock, "uuid", None) in engine.object_streamer._objects)
+
+
 def tick():
     """Main-thread entry point, driven by timers.LiveSyncTimer."""
     engine.tick()

@@ -442,6 +442,27 @@ def iter_action_fcurves(action):
             yield from channelbag.fcurves
 
 
+def animated_paths(datablock) -> frozenset:
+    """Data paths of the properties that its Action, its NLA tracks or its
+    drivers write."""
+    data = getattr(datablock, 'animation_data', None)
+    if not data:
+        return frozenset()
+    used = [(data.action, data.action_slot)] if data.action else []
+    used.extend((strip.action, strip.action_slot) for track in data.nla_tracks
+                for strip in track.strips if strip.action)
+    paths = {driver.data_path for driver in data.drivers}
+    for action, slot in used:
+        if bpy.app.version < (5, 0, 0):
+            curves = action.fcurves
+        else:
+            channelbag = slot and anim_utils.action_get_channelbag_for_slot(
+                action, slot)
+            curves = channelbag.fcurves if channelbag else ()
+        paths.update(curve.data_path for curve in curves)
+    return frozenset(paths)
+
+
 def count_action_curves(action):
     """Total number of F-Curves an action currently holds.
 
