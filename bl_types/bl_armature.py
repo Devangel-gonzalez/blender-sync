@@ -16,6 +16,8 @@
 # ##### END GPL LICENSE BLOCK #####
 
 
+import math
+
 import bpy
 
 
@@ -23,6 +25,7 @@ from .dump_anything import Loader, Dumper
 from .. import utils
 from replication.protocol import ReplicatedDatablock
 from .bl_datablock import resolve_datablock_from_uuid
+from .unchanged import TOLERANCE, same
 from .bl_action import (
     dump_animation_data,
     load_animation_data,
@@ -63,6 +66,112 @@ def get_datablock_users(datablock):
                 ):
                     users.append(item)
     return users
+
+
+def dump_rest(armature: bpy.types.Armature) -> dict:
+    """Dump the armature's own properties and the rest state of its bones."""
+    dumper = Dumper()
+    dumper.depth = 4
+    dumper.include_filter = [
+        'bones',
+        'tail_local',
+        'head_local',
+        'tail_radius',
+        'head_radius',
+        'use_connect',
+        'parent',
+        'name',
+        'layers',
+        # DD-48 (PRE-02) grupo A: deformacion y herencia (reposo)
+        'use_deform',
+        'inherit_scale',
+        'use_inherit_rotation',
+        'use_local_location',
+        'use_relative_parent',
+        'use_envelope_multiply',
+        'envelope_distance',
+        'envelope_weight',
+        # DD-48 enmienda B (PRE-02) grupo B-min: bendy bones (reposo)
+        'bbone_segments',
+        'bbone_x',
+        'bbone_z',
+        'bbone_easein',
+        'bbone_easeout',
+    ]
+    data = dumper.dump(armature)
+
+    for bone in armature.bones:
+        if bone.parent:
+            data['bones'][bone.name]['parent'] = bone.parent.name
+        data['bones'][bone.name]['roll'] = get_roll(bone)
+
+    return data
+
+
+def rest_holds(data: dict, armature: bpy.types.Armature) -> bool:
+    """Whether the armature already has all these bones, as they come."""
+    if armature.is_editmode:
+        return False
+    current = dump_rest(armature)['bones']
+    for name, incoming in data['bones'].items():
+        bone = current.get(name)
+        ignore = ['roll']
+        if incoming['use_connect']:
+            # Edit mode keeps it equal to the radius of the parent's tail.
+            ignore.append('head_radius')
+        if bone is None or not same(bone, incoming, ignore):
+            return False
+        # A roll of pi and one of -pi are the same.
+        turn = math.remainder(bone['roll'] - incoming['roll'], math.tau)
+        if abs(turn) > TOLERANCE:
+            return False
+    return True
+
+
+def load_rest(data: dict, armature: bpy.types.Armature,
+              parent_object: bpy.types.Object):
+    current_mode = bpy.context.mode
+    current_active_object = bpy.context.view_layer.objects.active
+
+    # LOAD ARMATURE BONES
+    if bpy.context.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.context.view_layer.objects.active = parent_object
+
+    bpy.ops.object.mode_set(mode='EDIT')
+
+    for bone in data['bones']:
+        if bone not in armature.edit_bones:
+            new_bone = armature.edit_bones.new(bone)
+        else:
+            new_bone = armature.edit_bones[bone]
+
+        bone_data = data['bones'].get(bone)
+
+        new_bone.tail = bone_data['tail_local']
+        new_bone.head = bone_data['head_local']
+        new_bone.tail_radius = bone_data['tail_radius']
+        new_bone.head_radius = bone_data['head_radius']
+        new_bone.roll = bone_data['roll']
+
+        if 'parent' in bone_data:
+            new_bone.parent = armature.edit_bones[data["bones"][bone]["parent"]]
+            new_bone.use_connect = bone_data['use_connect']
+
+        loader = Loader()
+        loader.load(new_bone, bone_data)
+
+    # Writing the head of a connected bone also changes its parent's tail.
+    for name, bone_data in data['bones'].items():
+        armature.edit_bones[name].tail_radius = bone_data['tail_radius']
+
+    if bpy.context.mode != 'OBJECT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    bpy.context.view_layer.objects.active = current_active_object
+
+    # TODO: clean way to restore previous context
+    if 'EDIT' in current_mode:
+        bpy.ops.object.mode_set(mode='EDIT')
 
 
 class BlArmature(ReplicatedDatablock):
@@ -117,82 +226,15 @@ class BlArmature(ReplicatedDatablock):
         ):
             master_collection.children.link(parent_collection)
 
-        current_mode = bpy.context.mode
-        current_active_object = bpy.context.view_layer.objects.active
-
-        # LOAD ARMATURE BONES
-        if bpy.context.mode != 'OBJECT':
-            bpy.ops.object.mode_set(mode='OBJECT')
-        bpy.context.view_layer.objects.active = parent_object
-
-        bpy.ops.object.mode_set(mode='EDIT')
-
-        for bone in data['bones']:
-            if bone not in datablock.edit_bones:
-                new_bone = datablock.edit_bones.new(bone)
-            else:
-                new_bone = datablock.edit_bones[bone]
-
-            bone_data = data['bones'].get(bone)
-
-            new_bone.tail = bone_data['tail_local']
-            new_bone.head = bone_data['head_local']
-            new_bone.tail_radius = bone_data['tail_radius']
-            new_bone.head_radius = bone_data['head_radius']
-            new_bone.roll = bone_data['roll']
-
-            if 'parent' in bone_data:
-                new_bone.parent = datablock.edit_bones[data["bones"][bone]["parent"]]
-                new_bone.use_connect = bone_data['use_connect']
-
-            loader = Loader()
-            loader.load(new_bone, bone_data)
-
-        if bpy.context.mode != 'OBJECT':
-            bpy.ops.object.mode_set(mode='OBJECT')
-        bpy.context.view_layer.objects.active = current_active_object
-
-        # TODO: clean way to restore previous context
-        if 'EDIT' in current_mode:
-            bpy.ops.object.mode_set(mode='EDIT')
+        if not rest_holds(data, datablock):
+            load_rest(data, datablock, parent_object)
 
         load_animation_data(data.get('animation_data'), datablock)
 
     @staticmethod
     def dump(datablock: object) -> dict:
-        dumper = Dumper()
-        dumper.depth = 4
-        dumper.include_filter = [
-            'bones',
-            'tail_local',
-            'head_local',
-            'tail_radius',
-            'head_radius',
-            'use_connect',
-            'parent',
-            'name',
-            'layers',
-            # DD-48 (PRE-02) grupo A: deformacion y herencia (reposo)
-            'use_deform',
-            'inherit_scale',
-            'use_inherit_rotation',
-            'use_local_location',
-            'use_relative_parent',
-            'use_envelope_multiply',
-            'envelope_distance',
-            'envelope_weight',
-            # DD-48 enmienda B (PRE-02) grupo B-min: bendy bones (reposo)
-            'bbone_segments',
-            'bbone_x',
-            'bbone_z',
-            'bbone_easein',
-            'bbone_easeout',
-        ]
-        data = dumper.dump(datablock)
+        data = dump_rest(datablock)
 
-        for bone in datablock.bones:
-            if bone.parent:
-                data['bones'][bone.name]['parent'] = bone.parent.name
         # get the parent Object
         # TODO: Use id_data instead
         object_users = get_datablock_users(datablock)[0]
@@ -203,9 +245,6 @@ class BlArmature(ReplicatedDatablock):
         container_users = get_datablock_users(object_users)
         data['user_collection'] = [item.name for item in container_users if isinstance(item, bpy.types.Collection)]
         data['user_scene'] = [item.name for item in container_users if isinstance(item, bpy.types.Scene)]
-
-        for bone in datablock.bones:
-            data['bones'][bone.name]['roll'] = get_roll(bone)
 
         data['animation_data'] = dump_animation_data(datablock)
         return data

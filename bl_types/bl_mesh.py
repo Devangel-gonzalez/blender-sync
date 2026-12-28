@@ -28,6 +28,7 @@ from .bl_material import dump_materials_slots, load_materials_slots
 from .dump_anything import (Dumper, Loader, np_dump_collection,
                             np_dump_collection_primitive, np_load_collection,
                             np_load_collection_primitives)
+from .unchanged import STAMPS, holds
 
 VERTICE = ['co']
 
@@ -61,6 +62,17 @@ GENERIC_ATTRIBUTES_ENSURE = {
 }
 
 
+def mesh_holds(data: dict, mesh: bpy.types.Mesh) -> bool:
+    """Whether loading the data would leave the mesh as it is.
+
+    Clearing the geometry also takes the vertex weights and shape keys with it.
+    """
+    # Blender works the normals out from the geometry and ignores the ones
+    # that are written.
+    return holds(
+        lambda: BlMesh.dump(mesh), data, ('normal', 'animation_data', *STAMPS))
+
+
 class BlMesh(ReplicatedDatablock):
     use_delta = True
 
@@ -79,6 +91,8 @@ class BlMesh(ReplicatedDatablock):
             raise ContextError
         else:
             load_animation_data(data.get('animation_data'), datablock)
+            if mesh_holds(data, datablock):
+                return
 
             loader = Loader()
             loader.load(datablock, data)

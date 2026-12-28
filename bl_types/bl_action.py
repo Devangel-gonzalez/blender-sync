@@ -27,6 +27,7 @@ from .. import utils
 from .bl_datablock import resolve_datablock_from_uuid
 from .dump_anything import (Dumper, Loader, np_dump_collection,
                             np_load_collection, remove_items_from_dict)
+from .unchanged import holds, same
 
 KEYFRAME = [
     'amplitude',
@@ -40,6 +41,13 @@ KEYFRAME = [
     'type',
     'interpolation',
 ]
+
+# Interface state of a curve modifier.
+MODIFIER_UI = ('active', 'is_valid')
+# Not compared. Curve modifiers of old files have no name, and Blender gives
+# them one, in the interface language, when they are loaded.
+CURVE_IGNORE = ('name', 'group')
+DRIVER_IGNORE = ('name', 'is_fallback_used')
 
 
 def has_action(datablock):
@@ -62,8 +70,51 @@ def dump_driver(driver):
     dumper = Dumper()
     dumper.depth = 6
     data = dumper.dump(driver)
+    data['modifiers'] = dump_fcurve_modifiers(driver)
 
     return data
+
+
+def dump_fcurve_modifiers(fcurve) -> list:
+    dumper = Dumper()
+    # Deep enough for the control points of an Envelope.
+    dumper.depth = 3
+    dumper.exclude_filter = MODIFIER_UI
+    return [dumper.dump(modifier) for modifier in fcurve.modifiers]
+
+
+def load_fcurve_modifiers(modifiers_data: list, fcurve):
+    """Rebuild the modifier stack of an action or driver curve.
+
+    Goes before loading the keyframes: Blender works the handles out again
+    whenever the modifiers change.
+    """
+    for modifier in list(fcurve.modifiers):
+        fcurve.modifiers.remove(modifier)
+
+    loader = Loader()
+    loader.exclude_filter = ['blend_in', 'blend_out']
+    # The size of a generator's coefficients depends on its order, and the end
+    # of the range cannot go before its start.
+    loader.order = ['mode', 'poly_order', 'frame_start', 'frame_end', '*']
+    for data in modifiers_data:
+        modifier = fcurve.modifiers.new(data['type'])
+        loader.load(modifier, data)
+        for point_data in data.get('control_points', {}).values():
+            point = modifier.control_points.add(point_data['frame'])
+            point.min = point_data['min']
+            point.max = point_data['max']
+
+        blend_in = data.get('blend_in', 0)
+        blend_out = data.get('blend_out', 0)
+        if blend_in or blend_out:
+            # Blender trims both to the length of the range when they are
+            # written, but not when the range is shortened afterwards.
+            modifier.frame_end = max(
+                data['frame_end'], data['frame_start'] + blend_in + blend_out)
+            modifier.blend_in = blend_in
+            modifier.blend_out = blend_out
+            modifier.frame_end = data['frame_end']
 
 
 def load_driver(target_datablock, src_driver):
@@ -91,6 +142,12 @@ def load_driver(target_datablock, src_driver):
                 new_var.targets[src_target].id = utils.resolve_from_id(src_target_data['id'], src_target_data['id_type'])
             loader.load(new_var.targets[src_target],  src_target_data)
 
+    modifiers_data = src_driver.get('modifiers', [])
+    if isinstance(modifiers_data, dict):
+        # Session snapshot (.db) saved before P5-04.
+        modifiers_data = list(modifiers_data.values())
+    load_fcurve_modifiers(modifiers_data, new_driver)
+
     # Fcurve
     new_fcurve = new_driver.keyframe_points
     for p in reversed(new_fcurve):
@@ -115,6 +172,7 @@ def dump_fcurve(fcurve: bpy.types.FCurve, use_numpy: bool = True) -> dict:
     fcurve_data = {
         "data_path": fcurve.data_path,
         "dumped_array_index": fcurve.array_index,
+        "auto_smoothing": fcurve.auto_smoothing,
         "use_numpy": use_numpy
     }
 
@@ -140,16 +198,7 @@ def dump_fcurve(fcurve: bpy.types.FCurve, use_numpy: bool = True) -> dict:
             )
 
     if fcurve.modifiers:
-        dumper = Dumper()
-        dumper.exclude_filter = [
-            'is_valid',
-            'active'
-        ]
-        dumped_modifiers = []
-        for modfifier in fcurve.modifiers:
-            dumped_modifiers.append(dumper.dump(modfifier))
-
-        fcurve_data['modifiers'] = dumped_modifiers
+        fcurve_data['modifiers'] = dump_fcurve_modifiers(fcurve)
 
     return fcurve_data
 
@@ -163,8 +212,12 @@ def load_fcurve(fcurve_data, fcurve):
         :type fcurve: bpy.types.FCurve
     """
     use_numpy = fcurve_data.get('use_numpy')
-    loader = Loader()
     keyframe_points = fcurve.keyframe_points
+
+    # Absent from the session snapshots (.db) saved before P5-04.
+    if 'auto_smoothing' in fcurve_data:
+        fcurve.auto_smoothing = fcurve_data['auto_smoothing']
+    load_fcurve_modifiers(fcurve_data.get('modifiers', []), fcurve)
 
     # Remove all keyframe points
     for i in range(len(keyframe_points)):
@@ -208,21 +261,15 @@ def load_fcurve(fcurve_data, fcurve):
 
             fcurve.update()
 
-    dumped_fcurve_modifiers = fcurve_data.get('modifiers', None)
 
-    if dumped_fcurve_modifiers:
-        # clear modifiers
-        for fmod in fcurve.modifiers:
-            fcurve.modifiers.remove(fmod)
-
-        # Load each modifiers in order
-        for modifier_data in dumped_fcurve_modifiers:
-            modifier = fcurve.modifiers.new(modifier_data['type'])
-
-            loader.load(modifier, modifier_data)
-    elif fcurve.modifiers:
-        for fmod in fcurve.modifiers:
-            fcurve.modifiers.remove(fmod)
+def fcurve_holds(fcurve_data, fcurve) -> bool:
+    """Whether the curve already is what load_fcurve would make of it."""
+    ignore = CURVE_IGNORE
+    if 'auto_smoothing' not in fcurve_data:
+        ignore += ('auto_smoothing',)
+    return holds(
+        lambda: dump_fcurve(fcurve, use_numpy=fcurve_data.get('use_numpy')),
+        fcurve_data, ignore)
 
 
 def dump_animation_data(datablock):
@@ -246,23 +293,40 @@ def dump_animation_data(datablock):
     return animation_data
 
 
+def load_drivers(drivers_data, datablock):
+    """Leave the datablock with these drivers, creating only those that differ."""
+    drivers = datablock.animation_data.drivers
+    incoming = {
+        (data['data_path'], data['array_index']): data for data in drivers_data}
+    kept = set()
+    for driver in list(drivers):
+        key = (driver.data_path, driver.array_index)
+        # is_valid is compared on purpose: a driver that Blender gave up on
+        # only works again once it is created anew.
+        if (key in incoming and key not in kept
+                and same(dump_driver(driver), incoming[key], DRIVER_IGNORE)):
+            kept.add(key)
+        else:
+            drivers.remove(driver)
+
+    for key, data in incoming.items():
+        if key not in kept:
+            load_driver(datablock, data)
+
+
 def load_animation_data(animation_data, datablock):
     # Load animation data
     if animation_data:
         if datablock.animation_data is None:
             datablock.animation_data_create()
 
-        for d in datablock.animation_data.drivers:
-            datablock.animation_data.drivers.remove(d)
-
-        if 'drivers' in animation_data:
-            for driver in animation_data['drivers']:
-                load_driver(datablock, driver)
+        load_drivers(animation_data.get('drivers', []), datablock)
 
         action = animation_data.get('action')
         if action:
             action = resolve_datablock_from_uuid(action, bpy.data.actions)
-            datablock.animation_data.action = action
+            if datablock.animation_data.action != action:
+                datablock.animation_data.action = action
             # Blender 5 does not populate action_slot when the action is
             # assigned, so it has to be set explicitly. The slot can still be
             # legitimately absent, or target an incompatible id-type, and
@@ -281,7 +345,7 @@ def load_animation_data(animation_data, datablock):
                 logging.warning(
                     f"Action slot '{slot_id}' missing on '{action.name}', "
                     f"leaving action_slot unset")
-            else:
+            elif datablock.animation_data.action_slot != slot:
                 try:
                     datablock.animation_data.action_slot = slot
                 except (RuntimeError, TypeError) as e:
@@ -291,6 +355,10 @@ def load_animation_data(animation_data, datablock):
                         f"'{getattr(datablock, 'name', datablock)}': {e!r}")
         elif datablock.animation_data.action:
             datablock.animation_data.action = None
+
+        # The caller may have written values of the Host's frame over animated
+        # or driven properties: have Blender work out the ones of this frame.
+        datablock.update_tag(refresh={'TIME'})
 
     # Remove existing animation data if there is not more to load
     elif hasattr(datablock, 'animation_data') and datablock.animation_data:
@@ -472,7 +540,8 @@ class BlAction(ReplicatedDatablock):
                         apply_fcurve_group(
                             fcurve, channelbag.groups,
                             dumped_fcurve.get("group"))
-                    load_fcurve(dumped_fcurve, fcurve)
+                    if not fcurve_holds(dumped_fcurve, fcurve):
+                        load_fcurve(dumped_fcurve, fcurve)
 
                 # The dump is the whole truth for this slot, so drop curves it
                 # does not carry. load_fcurve only clears the points of curves
@@ -508,7 +577,8 @@ class BlAction(ReplicatedDatablock):
                             fcurve, datablock.groups,
                             dumped_fcurve.get("group"))
 
-                    load_fcurve(dumped_fcurve, fcurve)
+                    if not fcurve_holds(dumped_fcurve, fcurve):
+                        load_fcurve(dumped_fcurve, fcurve)
 
         # Drop only the slots the incoming data no longer carries. Skipped when
         # the payload holds no slot information at all - a pre-5.0 dump keeps

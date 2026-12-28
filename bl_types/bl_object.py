@@ -35,6 +35,7 @@ from .bl_datablock import get_datablock_from_uuid, resolve_datablock_from_uuid
 from .bl_material import IGNORED_SOCKETS
 from .dump_anything import (Dumper, Loader, np_dump_collection,
                             np_load_collection)
+from .unchanged import holds, same, stack_holds
 
 SKIN_DATA = ["radius", "use_loose", "use_root"]
 
@@ -248,9 +249,20 @@ def load_custom_properties(owner, dumped: dict):
 
 
 def load_pose(target_bone, data):
-    target_bone.rotation_mode = data['rotation_mode']
-    loader = Loader()
-    loader.load(target_bone, data)
+    # Changing the mode converts the rotation, so it goes before reading it.
+    if target_bone.rotation_mode != data['rotation_mode']:
+        target_bone.rotation_mode = data['rotation_mode']
+
+    dumper = Dumper()
+    dumper.include_filter = [
+        key for key in data if key not in ("constraints", "custom_properties")]
+    current = dumper.dump(target_bone)
+    changed = {
+        key: data[key] for key in dumper.include_filter
+        if key not in current or not same(current[key], data[key])
+    }
+    if changed:
+        Loader().load(target_bone, changed)
 
 
 def find_data_from_name(name=None):
@@ -368,6 +380,26 @@ def dump_vertex_groups(src_object: bpy.types.Object) -> dict:
     }
 
 
+def vertex_groups_hold(
+        dumped_vertex_groups: dict, target_object: bpy.types.Object) -> bool:
+    """Whether the object already has these groups and weights."""
+    if "names" not in dumped_vertex_groups:
+        return False
+    current = dump_vertex_groups(target_object)
+    weights = dumped_vertex_groups["weights"]
+    return (
+        current["names"] == dumped_vertex_groups["names"]
+        and len(current["weights"]) == len(weights)
+        and all(
+            # The API trims to 0..1 what a file may hold out of that range.
+            point == incoming or same(
+                point, [(group, min(max(weight, 0.0), 1.0))
+                        for group, weight in incoming])
+            for point, incoming in zip(current["weights"], weights)
+        )
+    )
+
+
 def load_vertex_groups(dumped_vertex_groups: dict, target_object: bpy.types.Object):
     """Load object vertex groups
 
@@ -376,6 +408,9 @@ def load_vertex_groups(dumped_vertex_groups: dict, target_object: bpy.types.Obje
     :param target_object: object to load the vertex groups into
     :type  target_object: bpy.types.Object
     """
+    if vertex_groups_hold(dumped_vertex_groups, target_object):
+        return
+
     target_object.vertex_groups.clear()
 
     if "names" not in dumped_vertex_groups:
@@ -446,6 +481,28 @@ def dump_shape_keys(target_key: bpy.types.Key) -> dict:
     }
 
 
+def shape_keys_hold(
+        dumped_shape_keys: dict, target_object: bpy.types.Object) -> bool:
+    """Whether the object already has these shape keys, values aside."""
+    target_key = target_object.data.shape_keys
+    return target_key is not None and holds(
+        lambda: dump_shape_keys(target_key)["key_blocks"],
+        dumped_shape_keys["key_blocks"], SHAPEKEY_BLOCK_ATTR)
+
+
+def load_shape_key_values(dumped_key_blocks: list, target_key: bpy.types.Key):
+    for dumped_key_block, key_block in zip(
+            dumped_key_blocks, target_key.key_blocks):
+        changed = {
+            attribute: dumped_key_block[attribute]
+            for attribute in SHAPEKEY_BLOCK_ATTR
+            if not same(getattr(key_block, attribute),
+                        dumped_key_block[attribute])
+        }
+        if changed:
+            Loader().load(key_block, changed)
+
+
 def load_shape_keys(dumped_shape_keys: dict, target_object: bpy.types.Object):
     """Load the target shape_keys datablock to a dict using numpy
 
@@ -454,6 +511,12 @@ def load_shape_keys(dumped_shape_keys: dict, target_object: bpy.types.Object):
     :param target_object: object used to load the shapekeys data onto
     :type target_object: bpy.types.Object
     """
+    if shape_keys_hold(dumped_shape_keys, target_object):
+        target_key = target_object.data.shape_keys
+        load_shape_key_values(dumped_shape_keys["key_blocks"], target_key)
+        load_animation_data(dumped_shape_keys.get("animation_data"), target_key)
+        return
+
     loader = Loader()
     # Remove existing ones
     target_object.shape_key_clear()
@@ -697,6 +760,9 @@ def load_constraints(
     :param constraints: constraints
     :type constraints: bpy.types.bpy_prop_collection
     """
+    if stack_holds(constraints, dump_constraints, dumped_constraints):
+        return
+
     loader = Loader()
     # PoseBoneConstraints no expone .clear(); remove-loop vale para objeto y pose.
     for existing in list(constraints):
@@ -807,6 +873,9 @@ def load_modifiers(dumped_modifiers: list, modifiers: bpy.types.bpy_prop_collect
     :param modifiers: modifiers
     :type modifiers: bpy.types.bpy_prop_collection
     """
+    if stack_holds(modifiers, dump_modifiers, dumped_modifiers):
+        return
+
     loader = Loader()
     modifiers.clear()
     for dumped_modifier in dumped_modifiers:

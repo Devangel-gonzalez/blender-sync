@@ -23,6 +23,7 @@ import re
 from deepdiff import Delta, DeepDiff
 
 from .dump_anything import Loader, Dumper
+from .unchanged import STAMPS, holds
 from replication.protocol import ReplicatedDatablock
 
 from .bl_datablock import get_datablock_from_uuid, resolve_datablock_from_uuid
@@ -344,7 +345,8 @@ def load_active_nodes(node_tree_data: dict, node_tree: bpy.types.NodeTree):
         active = next(
             (node for node in nodes if getattr(node, 'is_active_output', False)),
             None)
-    nodes.active = active
+    if nodes.active != active:
+        nodes.active = active
 
     # Activating a texture node also makes it the one Solid shows, so this
     # goes after.
@@ -429,11 +431,20 @@ def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeT
         :arg target_node_tree: target node_tree
         :type target_node_tree: bpy.types.NodeTree
     """
-    # TODO: load only required nodes
-    target_node_tree.nodes.clear()
-
     if not target_node_tree.is_property_readonly('name'):
         target_node_tree.name = node_tree_data['name']
+
+    # Rebuilding the nodes makes Blender compile the shader again. The name of
+    # an embedded tree is read-only and depends on the interface language.
+    if holds(
+            lambda: {**dump_node_tree(target_node_tree),
+                     'name': node_tree_data['name']},
+            node_tree_data, ('active_node', 'active_texture', *STAMPS)):
+        load_active_nodes(node_tree_data, target_node_tree)
+        return
+
+    # TODO: load only required nodes
+    target_node_tree.nodes.clear()
 
     if 'interface' in node_tree_data:
         load_node_tree_sockets(target_node_tree.interface, node_tree_data['interface'])

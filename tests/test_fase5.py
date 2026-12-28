@@ -35,7 +35,13 @@ point to them on the constraint they had.
 P5-02 (DD-42): a node tree keeps its active node and the texture that Solid
 shows, which are two different settings.
 
-P5-03 (DD-28): the weights of a vertex keep their order. Look for the final `RESULT: PASS` line.
+P5-03 (DD-28): the weights of a vertex keep their order.
+
+P5-04 (DD-14): a reload only rewrites what differs from what the datablock
+holds at that moment. The blend of curve modifiers, the modifiers of driver
+curves and the automatic smoothing of curves arrive as they were.
+
+Look for the final `RESULT: PASS` line.
 """
 
 import pickle
@@ -601,6 +607,550 @@ def weight_order(bpy, BlObject):
     bpy.data.objects.remove(grease_pencil)
 
 
+def travel(data):
+    return pickle.loads(pickle.dumps(data, protocol=4))
+
+
+def stamp(data):
+    """What replication adds to every dump."""
+    data["type_id"] = "Type"
+    data["uuid"] = "uuid-stamped-by-the-session"
+    return data
+
+
+def action_with_curves(bpy, name, paths):
+    action = bpy.data.actions.new(name)
+    slot = action.slots.new('OBJECT', "rig")
+    strip = action.layers.new("Layer").strips.new(type='KEYFRAME')
+    curves = strip.channelbag(slot, ensure=True).fcurves
+    for path, index in paths:
+        curve = curves.new(path, index=index)
+        for frame, value in ((1, 0.0), (10, 3.0), (20, -1.0)):
+            curve.keyframe_points.insert(frame, value)
+    return action, curves
+
+
+def client_curves(action):
+    return {(curve.data_path, curve.array_index): curve
+            for curve in action.layers[0].strips[0].channelbags[0].fcurves}
+
+
+def add_modifiers(curve):
+    noise = curve.modifiers.new('NOISE')
+    noise.strength = 0.5
+    noise.use_restricted_range = True
+    noise.frame_start = 5
+    noise.frame_end = 60
+    noise.blend_in = 4
+    noise.blend_out = 30
+    # The range was shortened later: the blend stays longer than the range.
+    noise.frame_end = 18
+    generator = curve.modifiers.new('GENERATOR')
+    generator.poly_order = 2
+    generator.coefficients = (0.5, 2.0, 0.25)
+    limits = curve.modifiers.new('LIMITS')
+    limits.use_max_y = True
+    limits.max_y = 4.0
+    limits.use_restricted_range = True
+    limits.frame_start = -30
+    limits.frame_end = -10
+    envelope = curve.modifiers.new('ENVELOPE')
+    for frame, low, high in ((0, -1.0, 1.0), (20, -2.0, 3.0)):
+        point = envelope.control_points.add(frame)
+        point.min = low
+        point.max = high
+
+
+def modifier_state(curve):
+    skip = {"rna_type", "active", "is_valid", "control_points"}
+    state = []
+    for modifier in curve.modifiers:
+        values = {}
+        for prop in modifier.bl_rna.properties:
+            if prop.identifier in skip:
+                continue
+            value = getattr(modifier, prop.identifier)
+            values[prop.identifier] = (
+                tuple(value) if hasattr(value, "__len__")
+                and not isinstance(value, str) else value)
+        if modifier.type == 'ENVELOPE':
+            values["points"] = [
+                (p.frame, p.min, p.max) for p in modifier.control_points]
+        state.append(values)
+    return state
+
+
+def handles(curve):
+    return [round(value, 5) for point in curve.keyframe_points
+            for value in (*point.handle_left, *point.handle_right)]
+
+
+def cyclic_curves(bpy, BlAction, BlObject, bl_action):
+    """Handles as an old file keeps them, not as Blender would work them out."""
+    def prepare(curve):
+        curve.modifiers.new('CYCLES')
+        for index, point in enumerate(curve.keyframe_points):
+            side = 1.5 + index / 4
+            point.handle_left = (point.co.x - side, point.co.y)
+            point.handle_right = (point.co.x + side, point.co.y)
+
+    host, curves = action_with_curves(bpy, "host", (("location", 0),))
+    prepare(curves[0])
+    client = bpy.data.actions.new("client")
+    BlAction.load(travel(BlAction.dump(host)), client)
+    check(handles(client_curves(client)["location", 0]) == handles(curves[0]),
+          "una curva con ciclos conserva las asas de sus keyframes")
+
+    host = fresh_rig(bpy)
+    curve = host.driver_add('pose.bones["leg"].location', 0)
+    prepare(curve)
+    curve.modifiers.new('LIMITS')
+    expected = handles(curve)
+    data = travel(BlObject.dump(host))
+    # The unnamed modifiers of old files; the API cannot create them.
+    modifiers = data["animation_data"]["drivers"][0]["modifiers"]
+    for modifier in (modifiers.values() if isinstance(modifiers, dict)
+                     else modifiers):
+        modifier["name"] = ""
+    client = fresh_rig(bpy)
+    BlObject.load(data, client)
+    before = client.animation_data.drivers[0].as_pointer()
+    check(handles(client.animation_data.drivers[0]) == expected,
+          "y un driver con ciclos tambien")
+    created = []
+    original = bl_action.load_driver
+    bl_action.load_driver = lambda *args: (created.append(1), original(*args))
+    try:
+        BlObject.load(data, client)
+    finally:
+        bl_action.load_driver = original
+    check(not created and client.animation_data.drivers[0].as_pointer() == before,
+          "un modificador sin nombre no obliga a crear el driver otra vez")
+
+    data["animation_data"]["drivers"][0]["modifiers"] = {
+        modifier["type"]: modifier for modifier in (
+            modifiers.values() if isinstance(modifiers, dict) else modifiers)}
+    client = fresh_rig(bpy)
+    BlObject.load(data, client)
+    check([m.type for m in client.animation_data.drivers[0].modifiers]
+          == ['CYCLES', 'LIMITS'],
+          "una sesion guardada antes del parche carga los modificadores")
+
+
+def curve_settings(bpy, BlAction, BlObject):
+    section("P5-04 B: modificadores y suavizado de curvas")
+    purge_actions(bpy)
+    host, curves = action_with_curves(
+        bpy, "host", (("location", 0), ("location", 1)))
+    add_modifiers(curves[0])
+    curves[0].auto_smoothing = 'CONT_ACCEL'
+    curves[1].auto_smoothing = 'NONE'
+    expected = modifier_state(curves[0])
+    check((expected[0]["blend_in"], expected[0]["blend_out"]) == (4, 30),
+          "Host: la entrada y salida gradual de partida es 4 y 30")
+    data = travel(BlAction.dump(host))
+    client = bpy.data.actions.new("client")
+    for attempt in ("primera carga", "recarga"):
+        BlAction.load(data, client)
+        got = client_curves(client)
+        state = modifier_state(got["location", 0])
+        for index, name in enumerate(("Noise", "Generator", "Limits", "Envelope")):
+            check(len(state) == 4 and state[index] == expected[index],
+                  f"{attempt}: el modificador {name} llega igual")
+        check(got["location", 0].auto_smoothing == 'CONT_ACCEL'
+              and got["location", 1].auto_smoothing == 'NONE',
+              f"{attempt}: cada curva conserva su suavizado")
+        worst = max(abs(got["location", 0].evaluate(frame / 2)
+                        - curves[0].evaluate(frame / 2))
+                    for frame in range(-10, 130))
+        check(worst < 1e-5, f"{attempt}: la curva vale lo mismo ({worst:.6f})")
+
+    for curve in data["slots"][host.slots[0].identifier]["fcurves"]:
+        curve.pop("auto_smoothing", None)
+    client = bpy.data.actions.new("old")
+    BlAction.load(data, client)
+    check(len(client_curves(client)) == 2,
+          "un dump anterior al parche carga sin error")
+    purge_actions(bpy)
+
+    host = fresh_rig(bpy)
+    host.pose.bones["ctl"]["stretch_length"] = 0.75
+    driver_curve = host.driver_add('pose.bones["leg"].location', 0)
+    variable = driver_curve.driver.variables.new()
+    variable.name = "var"
+    variable.targets[0].id = host
+    variable.targets[0].data_path = SOURCE_PATH
+    driver_curve.driver.expression = "var"
+    add_modifiers(driver_curve)
+    expected = modifier_state(driver_curve)
+    evaluate(bpy, host)
+    value = host.pose.bones["leg"].location.x
+    data = travel(BlObject.dump(host))
+    client = fresh_rig(bpy)
+    for attempt in ("primera carga", "recarga"):
+        BlObject.load(data, client)
+        driver_curve = client.animation_data.drivers[0]
+        check(modifier_state(driver_curve) == expected,
+              f"driver, {attempt}: llegan los 4 modificadores de su curva")
+        client.pose.bones["leg"].location.x = 0
+        evaluate(bpy, client)
+        got = client.pose.bones["leg"].location.x
+        check(abs(value - 0.75) > 0.01 and abs(got - value) < 1e-5,
+              f"driver, {attempt}: mismo resultado ({got:.4f}, Host {value:.4f})")
+
+
+def addresses(items):
+    return [item.as_pointer() for item in items]
+
+
+def rig_addresses(obj):
+    return {
+        "constraints": {
+            bone.name: addresses(bone.constraints) for bone in obj.pose.bones},
+        "object": addresses(obj.constraints),
+        "drivers": {(d.data_path, d.array_index): d.as_pointer()
+                    for d in obj.animation_data.drivers},
+        "bones": addresses(obj.data.bones),
+    }
+
+
+def unchanged_rig(bpy, BlObject, BlArmature):
+    section("P5-04 A: recarga de un rig sin cambios")
+    host = host_rig(bpy)
+    for name in ("ctl", "thigh"):
+        constraint = host.pose.bones[name].constraints.new('LIMIT_LOCATION')
+        constraint.use_min_x = True
+        constraint.min_x = -0.5
+    host.pose.bones["ctl"].location = (0.1, 0.2, 0.3)
+    host.pose.bones["leg"].rotation_mode = 'XYZ'
+    host.pose.bones["leg"].rotation_euler = (0.3, 0.2, 0.1)
+    evaluate(bpy, host)
+    data = travel(BlObject.dump(host))
+    armature_data = stamp(travel(BlArmature.dump(host.data)))
+
+    client = fresh_rig(bpy)
+
+    def load(new_data=data):
+        BlArmature.load(armature_data, client.data)
+        BlObject.load(new_data, client)
+        evaluate(bpy, client)
+
+    load()
+    before = rig_addresses(client)
+    # Reuse of a freed address could hide a rebuild; these keep them busy.
+    fillers = []
+    for _ in range(3):
+        load()
+        fillers.append(bpy.data.objects.new("filler", None))
+        fillers[-1].constraints.new('LIMIT_SCALE')
+        after = rig_addresses(client)
+        for key, label in (("constraints", "constraints de los huesos"),
+                           ("object", "constraints del objeto"),
+                           ("drivers", "drivers"), ("bones", "huesos")):
+            check(after[key] == before[key], f"no se reconstruyen: {label}")
+
+    changed = travel(data)
+    changed["pose"]["bones"]["thigh"]["constraints"][0]["min_x"] = -0.25
+    before = rig_addresses(client)
+    load(changed)
+    after = rig_addresses(client)
+    check(client.pose.bones["thigh"].constraints[0].min_x == -0.25,
+          "llega el cambio de un constraint")
+    check(after["constraints"]["ctl"] == before["constraints"]["ctl"]
+          and after["constraints"]["leg"] == before["constraints"]["leg"]
+          and after["drivers"] == before["drivers"],
+          "y no se toca nada de los otros huesos")
+    load()
+
+    changed = travel(data)
+    driver = next(d for d in changed["animation_data"]["drivers"]
+                  if d["data_path"] == SCALE_PATH and d["array_index"] == 1)
+    driver["driver"]["expression"] = "var * 0.5"
+    before = rig_addresses(client)["drivers"]
+    load(changed)
+    after = rig_addresses(client)["drivers"]
+    check(abs(client.pose.bones["thigh"].scale.y - 0.5) < 1e-5,
+          "llega el cambio de un driver")
+    kept = [key for key in before if after.get(key) == before[key]]
+    check(len(after) == len(before) and len(kept) >= len(before) - 1,
+          f"y los demas drivers siguen siendo los mismos ({len(kept)})")
+    load()
+
+    section("P5-04 A: lo cambiado en el Cliente se corrige")
+    for label, distance, applied in (("0.00002", 2e-5, True),
+                                     ("0.000005", 5e-6, False)):
+        bone = client.pose.bones["ctl"]
+        bone.location.x = data["pose"]["bones"]["ctl"]["location"][0] + distance
+        constraint = bone.constraints[0]
+        constraint.min_x = -0.5 + distance
+        load()
+        if applied:
+            check(abs(bone.location.x - 0.1) < 1e-6
+                  and client.pose.bones["ctl"].constraints[0].min_x == -0.5,
+                  f"se aplica una diferencia de {label}")
+        else:
+            check(abs(bone.location.x - 0.1) < 1e-5,
+                  f"una de {label} queda dentro de la tolerancia")
+
+    leg = client.pose.bones["leg"]
+    leg.rotation_mode = 'QUATERNION'
+    leg.rotation_quaternion = (1, 0, 0, 0)
+    leg.constraints.remove(leg.constraints[0])
+    client.pose.bones["ctl"].constraints.new('LIMIT_SCALE')
+    client.driver_remove(SCALE_PATH, 0)
+    client.driver_add('pose.bones["ctl"].location', 2)
+    client.animation_data.drivers.find(
+        SCALE_PATH, index=2).driver.expression = "5"
+    load()
+    current = travel(BlObject.dump(client))
+    check(leg.rotation_mode == 'XYZ'
+          and max(abs(a - b) for a, b in zip(
+              leg.rotation_euler, (0.3, 0.2, 0.1))) < 1e-5,
+          "la rotacion vuelve con su modo")
+    check([len(client.pose.bones[name].constraints)
+           for name in ("ctl", "thigh", "leg")] == [1, 1, 1],
+          "vuelve el constraint borrado y se va el agregado")
+    check({(d["data_path"], d["array_index"]) for d in
+           current["animation_data"]["drivers"]}
+          == {(d["data_path"], d["array_index"]) for d in
+              data["animation_data"]["drivers"]},
+          "vuelve el driver borrado y se va el agregado")
+    check(max(abs(value - 1) for value in client.pose.bones["thigh"].scale)
+          < 1e-5, "el driver editado vuelve a su expresion")
+
+    ctl = client.pose.bones["ctl"]
+    del ctl["stretch_length"]
+    evaluate(bpy, client)
+    broken = [d for d in client.animation_data.drivers
+              if d.data_path == SCALE_PATH and not d.driver.is_valid]
+    load()
+    check(broken and all(d.driver.is_valid for d in client.animation_data.drivers),
+          f"los drivers invalidos ({len(broken)}) se crean de nuevo")
+
+    bpy.context.view_layer.objects.active = client
+    bpy.ops.object.mode_set(mode='EDIT')
+    client.data.edit_bones["leg"].tail.x += 0.5
+    bpy.ops.object.mode_set(mode='OBJECT')
+    load()
+    check(abs(client.data.bones["leg"].tail_local.x) < 1e-5,
+          "un hueso movido en modo edicion vuelve a su sitio")
+    for filler in fillers:
+        bpy.data.objects.remove(filler)
+
+
+def paused_frame(bpy, BlObject):
+    section("P5-04 A: Cliente en pausa en otro fotograma")
+    purge_actions(bpy)
+    scene = bpy.context.scene
+    rig = fresh_rig(bpy)
+    bone = rig.pose.bones["ctl"]
+    for frame, value in ((1, 0.0), (21, 4.0)):
+        rig.location.x = bone.location.x = value
+        rig.keyframe_insert("location", frame=frame)
+        bone.keyframe_insert("location", frame=frame)
+    rig.animation_data.action.uuid = "uuid-paused"
+    driver = rig.driver_add('pose.bones["leg"].location', 0).driver
+    driver.expression = "frame"
+    scene.frame_set(1)
+    data = travel(BlObject.dump(rig))
+    scene.frame_set(21)
+    for attempt in ("primera carga", "recarga"):
+        BlObject.load(data, rig)
+        bpy.context.view_layer.update()
+        got = [round(value, 4) for value in (
+            rig.location.x, bone.location.x,
+            rig.pose.bones["leg"].location.x)]
+        check(got == [4.0, 4.0, 21.0],
+              f"{attempt}: objeto, hueso y driver en su fotograma: {got}")
+    scene.frame_set(1)
+    purge_actions(bpy)
+
+
+def connected_bones(bpy, BlArmature):
+    section("P5-04 A: radios de los huesos conectados")
+
+    def rig(radius):
+        obj = fresh_rig(bpy)
+        bpy.ops.object.mode_set(mode='EDIT')
+        bones = obj.data.edit_bones
+        # Blender keeps the radii that both bones had before connecting them.
+        bones["thigh"].tail_radius = radius
+        bones["leg"].head_radius = radius / 2
+        bones["leg"].use_connect = True
+        bpy.ops.object.mode_set(mode='OBJECT')
+        return obj
+
+    host = rig(0.5)
+    data = travel(BlArmature.dump(host.data))
+    check(data["bones"]["leg"]["head_radius"] == 0.25,
+          "Host: los dos radios de partida son distintos")
+    client = fresh_rig(bpy)
+    BlArmature.load(data, client.data)
+    before = addresses(client.data.bones)
+    check(client.data.bones["thigh"].tail_radius == 0.5,
+          "llega el radio de la cola del padre")
+    BlArmature.load(data, client.data)
+    check(addresses(client.data.bones) == before,
+          "la recarga no reconstruye los huesos")
+
+
+def unchanged_action(bpy, BlAction, bl_action):
+    section("P5-04 A: recarga de una accion")
+    purge_actions(bpy)
+    host, curves = action_with_curves(
+        bpy, "host", [("location", index) for index in range(3)])
+    add_modifiers(curves[1])
+    data = travel(BlAction.dump(host))
+    client = bpy.data.actions.new("client")
+    BlAction.load(data, client)
+
+    written = []
+    original = bl_action.load_fcurve
+
+    def spy(fcurve_data, fcurve):
+        written.append(fcurve_data["dumped_array_index"])
+        original(fcurve_data, fcurve)
+
+    bl_action.load_fcurve = spy
+    try:
+        BlAction.load(data, client)
+        check(written == [], f"sin cambios no se escriben curvas: {written}")
+
+        del written[:]
+        curves[2].keyframe_points.insert(15, 7.0)
+        BlAction.load(travel(BlAction.dump(host)), client)
+        check(written == [2], f"un keyframe nuevo escribe su curva: {written}")
+        check(client_curves(client)["location", 2].evaluate(15) == 7.0,
+              "y el keyframe llega")
+
+        del written[:]
+        data = travel(BlAction.dump(host))
+        client_curves(client)["location", 0].keyframe_points.insert(5, 9.0)
+        client_curves(client)["location", 1].modifiers[0].strength = 3.0
+        BlAction.load(data, client)
+        check(sorted(written) == [0, 1]
+              and travel(BlAction.dump(client))["slots"].popitem()[1]["fcurves"]
+              == data["slots"].popitem()[1]["fcurves"],
+              f"las curvas tocadas en el Cliente vuelven: {written}")
+    finally:
+        bl_action.load_fcurve = original
+    purge_actions(bpy)
+
+
+def unchanged_mesh(bpy, BlObject, BlMesh):
+    section("P5-04 A: recarga de una malla con pesos y shape keys")
+    mesh = bpy.data.meshes.new("Body")
+    mesh.from_pydata([(i % 4, i // 4, 0) for i in range(16)], [],
+                     [(i, i + 1, i + 5, i + 4) for i in (0, 1, 2, 4, 5, 6)])
+    mesh.uuid = "uuid-body-data"
+    obj = bpy.data.objects.new("body", mesh)
+    obj.uuid = "uuid-body"
+    bpy.context.scene.collection.objects.link(obj)
+    for name in ("a", "b"):
+        obj.vertex_groups.new(name=name).add(range(0, 16, 2), 0.5, 'REPLACE')
+    obj.shape_key_add(name="Basis")
+    key = obj.shape_key_add(name="Smile")
+    key.slider_max = 2.0
+    key.value = 0.25
+    key.data[3].co.z = 1.0
+    driver = mesh.shape_keys.driver_add('key_blocks["Smile"].slider_min')
+    driver.driver.expression = "0"
+    obj.modifiers.new("Bend", 'SIMPLE_DEFORM').angle = 0.5
+    obj.modifiers.new("Wave", 'WAVE').height = 0.25
+    data = travel(BlObject.dump(obj))
+    mesh_data = stamp(travel(BlMesh.dump(mesh)))
+
+    def load():
+        BlMesh.load(mesh_data, mesh)
+        BlObject.load(data, obj)
+
+    def mark():
+        # Settings that do not travel: a rebuild resets them.
+        obj.vertex_groups["a"].lock_weight = True
+        mesh.shape_keys.key_blocks["Smile"].lock_shape = True
+        return addresses(obj.modifiers)
+
+    def kept(label, groups=True, keys=True):
+        check(obj.vertex_groups["a"].lock_weight == groups,
+              f"{label}: los pesos {'no ' * groups}se reconstruyen")
+        check(mesh.shape_keys.key_blocks["Smile"].lock_shape == keys,
+              f"{label}: las shape keys {'no ' * keys}se reconstruyen")
+
+    load()
+    modifiers = mark()
+    load()
+    kept("sin cambios")
+    check(addresses(obj.modifiers) == modifiers,
+          "sin cambios: los modificadores no se reconstruyen")
+
+    smile = mesh.shape_keys.key_blocks["Smile"]
+    smile.value = 1.5
+    load()
+    kept("otro valor de shape key")
+    check(mesh.shape_keys.key_blocks["Smile"].value == 0.25,
+          "el valor de la shape key se corrige")
+
+    obj.vertex_groups["b"].add([4], 0.75, 'REPLACE')
+    obj.modifiers["Wave"].height = 2.0
+    load()
+    kept("un peso cambiado", groups=False)
+    check(abs(obj.vertex_groups["b"].weight(4) - 0.5) < 1e-6
+          and obj.modifiers["Wave"].height == 0.25,
+          "el peso y el modificador se corrigen")
+
+    mark()
+    mesh.shape_keys.key_blocks["Smile"].data[3].co.z = 3.0
+    load()
+    kept("una shape key deformada", keys=False)
+    check(mesh.shape_keys.key_blocks["Smile"].data[3].co.z == 1.0
+          and mesh.shape_keys.key_blocks["Smile"].slider_max == 2.0
+          and len(mesh.shape_keys.animation_data.drivers) == 1,
+          "la shape key se corrige y conserva su driver")
+
+    mesh.vertices[5].co.z = 4.0
+    load()
+    check(mesh.vertices[5].co.z == 0.0
+          and abs(obj.vertex_groups["b"].weight(4) - 0.5) < 1e-6
+          and mesh.shape_keys.key_blocks["Smile"].data[3].co.z == 1.0,
+          "un vertice movido vuelve, con sus pesos y shape keys")
+    bpy.data.objects.remove(obj)
+
+
+def unchanged_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup):
+    section("P5-04 A: recarga de nodos")
+    material = bpy.data.materials.new("host")
+    world = bpy.data.worlds.new("host")
+    group = bpy.data.node_groups.new("host", 'ShaderNodeTree')
+    group.interface.new_socket("Value", in_out='INPUT',
+                               socket_type='NodeSocketFloat')
+    for label, implementation, host in (("material", BlMaterial, material),
+                                        ("World", BlWorld, world),
+                                        ("grupo", BlNodeGroup, group)):
+        if label != "grupo":
+            host.use_nodes = True
+        tree = getattr(host, "node_tree", None) or host
+        fill_node_tree(tree, "Math", "Color")
+        tree.nodes["Math"].inputs[0].default_value = 0.125
+        tree.links.new(tree.nodes["Math"].inputs[1],
+                       tree.nodes["Color"].outputs[0])
+        data = travel(implementation.dump(host))
+        stamp(data)
+        implementation.load(data, host)
+        # `hide` does not travel: a rebuild resets it.
+        tree.nodes["Math"].hide = True
+        tree.nodes.active = tree.nodes["Normal"]
+        implementation.load(data, host)
+        check(tree.nodes["Math"].hide, f"{label}: no se reconstruyen los nodos")
+        check(tree_state(tree) == ("Math", ["Color"]),
+              f"{label}: el nodo activo se corrige: {tree_state(tree)}")
+        tree.nodes["Math"].inputs[0].default_value = 0.5
+        tree.links.clear()
+        implementation.load(data, host)
+        check(tree.nodes["Math"].inputs[0].default_value == 0.125
+              and any(link.to_node.name == "Math" for link in tree.links),
+              f"{label}: el valor y el enlace tocados se corrigen")
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -608,8 +1158,11 @@ def main():
     addon_utils.enable(PACKAGE_NAME, default_set=True, persistent=True)
     if not hasattr(bpy.types.ID, "uuid"):
         bpy.types.ID.uuid = bpy.props.StringProperty(name="UUID", default="")
+    from multi_user.bl_types import bl_action
     from multi_user.bl_types.bl_action import BlAction
+    from multi_user.bl_types.bl_armature import BlArmature
     from multi_user.bl_types.bl_material import BlMaterial
+    from multi_user.bl_types.bl_mesh import BlMesh
     from multi_user.bl_types.bl_node_group import BlNodeGroup
     from multi_user.bl_types.bl_object import BlObject
     from multi_user.bl_types.bl_world import BlWorld
@@ -623,6 +1176,14 @@ def main():
         influence_curves(bpy, BlObject)
         active_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup)
         weight_order(bpy, BlObject)
+        curve_settings(bpy, BlAction, BlObject)
+        cyclic_curves(bpy, BlAction, BlObject, bl_action)
+        unchanged_rig(bpy, BlObject, BlArmature)
+        paused_frame(bpy, BlObject)
+        connected_bones(bpy, BlArmature)
+        unchanged_action(bpy, BlAction, bl_action)
+        unchanged_mesh(bpy, BlObject, BlMesh)
+        unchanged_nodes(bpy, BlMaterial, BlWorld, BlNodeGroup)
     except Exception:
         traceback.print_exc()
         check(False, "excepcion no controlada en el arnes")
