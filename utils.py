@@ -41,7 +41,6 @@ CLEARED_DATABLOCKS = [
     "filepath",
     "fonts",
     "grease_pencils",
-    "grease_pencils_v3",
     "images",
     "lattices",
     "libraries",

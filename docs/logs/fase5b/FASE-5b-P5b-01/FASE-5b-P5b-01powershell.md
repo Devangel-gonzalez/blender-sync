@@ -1,0 +1,1452 @@
+```powershell
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git status
+On branch main
+Your branch is up to date with 'origin/main'.
+
+nothing to commit, working tree clean
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git fetch origin
+>>
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git rev-parse HEAD; git rev-parse origin/main
+>>
+3d9682b6e7a4b1e136773124e6e53771aca7251f
+3d9682b6e7a4b1e136773124e6e53771aca7251f
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git status --short
+>>
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git apply --check patches\P5b-01.patch
+>>
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git apply patches\P5b-01.patch
+>>
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> git status --short
+>>
+ M README.md
+ M bl_types/__init__.py
+ M bl_types/bl_action.py
+ D bl_types/bl_gpencil3.py
+ D bl_types/bl_gpencil_legacy.py
+ M bl_types/bl_lightprobe.py
+ M bl_types/bl_object.py
+ M bl_types/bl_scene.py
+ M blender_manifest.toml
+ M live_sync.py
+ M operators.py
+ M tests/test_fase1c.py
+ M tests/test_fase1d.py
+ M tests/test_fase2.py
+ M tests/test_fase4.py
+ M tests/test_fase5.py
+ M tests/test_live_sync.py
+ M timers.py
+ M utils.py
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --factory-startup --command extension build
+>>
+>>
+building: true_level_playblast-1.0.0.zip
+complete
+created: ".\true_level_playblast-1.0.0.zip", 1863562
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2> $log = "docs\logs\fase5b\FASE-5b-P5b-01"
+>> mkdir $log -Force
+>> foreach ($t in "test_fase5","test_live_sync","test_fase1b","test_fase1c","test_fase1d","test_fase2","test_fase3","test_fase4","test_fase4_cache","test_fase4_repro") {
+>>   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --factory-startup --python "tests/$t.py" 2>&1 | Tee-Object -FilePath "$log\$t.log"
+>> }
+>> Select-String -Path "$log\*.log" -Pattern "checks passed","RESULT:" | ForEach-Object { "$($_.Filename): $($_.Line)" }
+>>
+
+
+    Directorio: C:\Users\israe\Desktop\add-on-multi-user-v0.8.2\docs\logs\fase5b
+
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+d-----     28/12/2026  07:38 p. m.                FASE-5b-P5b-01
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f5_x9ff6a1y\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f5_x9ff6a1y\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f5_x9ff6a1y\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+WARNING:root:Constraint 'Action': could not resolve the Action 'open_hand'
+WARNING:root:Constraint 'no_slot': could not resolve the Action 'open_hand'
+C:\Users\israe\Desktop\add-on-multi-user-v0.8.2\tests\test_fase5.py:478: DeprecationWarning: 'Material.use_nodes'
+is expected to be removed in Blender 6.0
+  datablock.use_nodes = True
+C:\Users\israe\Desktop\add-on-multi-user-v0.8.2\tests\test_fase5.py:483: DeprecationWarning: 'World.use_nodes' is
+expected to be removed in Blender 6.0
+  datablock.use_nodes = True
+WARNING:root:Grease pencil vertex groups are not supported yet. More info:
+https://gitlab.com/slumber/multi-user/-/issues/161
+
+=== P5-01e: propiedades personalizadas de hueso y drivers ===
+  ok   - Host: drivers validos y sin huesos colapsados
+  ok   - Cliente: 0 drivers invalidos (hay 0)
+  ok   - Cliente: 0 huesos colapsados (hay 0)
+  ok   - stretch_length: mismo valor y tipo (1.0)
+  ok   - ik_fk_switch: mismo valor y tipo (0.25)
+  ok   - pole_parent: mismo valor y tipo (1)
+  ok   - enabled: mismo valor y tipo (True)
+  ok   - rig_type: mismo valor y tipo ('biped')
+  ok   - offsets: la lista llega igual
+  ok   - grupos de otros add-ons y punteros no viajan
+  ok   - una propiedad que solo existe en el Cliente se conserva
+  ok   - recargar conserva los 5 drivers, tambien los de constraints
+  ok   - la influencia del constraint sigue a su driver (0.25)
+  ok   - un cambio posterior del Host llega por delta
+  ok   - el driver usa el valor nuevo
+  ok   - un dump anterior al parche carga sin error ni borrar propiedades
+
+=== P5-01e: drivers de modificadores tras recargar ===
+  ok   - el driver del modificador sobrevive a la recarga (0.75)
+
+=== P5-01f: targets del constraint Armature ===
+  ok   - primera carga: mismo objeto, hueso, peso y orden (4 de 4 targets)
+  ok   - primera carga: el driver del peso es valido
+  ok   - recarga: mismo objeto, hueso, peso y orden (4 de 4 targets)
+  ok   - recarga: el driver del peso es valido
+  ok   - el constraint Armature de objeto tambien conserva sus targets
+
+=== P5-01f: Action del constraint Action ===
+  ok   - la Action del constraint se declara como dependencia
+  ok   - primera carga: misma Action y mismo slot
+  ok   - primera carga: Action sin slot, igual que en el Host
+  ok   - primera carga: un constraint sin Action sigue sin Action
+  ok   - recarga: misma Action y mismo slot
+  ok   - recarga: Action sin slot, igual que en el Host
+  ok   - recarga: un constraint sin Action sigue sin Action
+  ok   - si la Action no existe, la carga termina sin error
+
+=== P5-01f: shape keys de curva ===
+  ok   - BEZIER: posicion, radio, tilt y asas de cada punto
+  ok   - NURBS: posicion, radio, tilt y asas de cada punto
+
+=== P5-01g: curvas de influencia tras recargar ===
+  ok   - en_US, primera carga: cada curva sigue en 'Child Of'
+  ok   - en_US, primera carga: los drivers de otro objeto tambien
+  ok   - en_US, primera carga: conserva su Action y su slot
+  ok   - en_US, recarga: cada curva sigue en 'Child Of'
+  ok   - en_US, recarga: los drivers de otro objeto tambien
+  ok   - en_US, recarga: conserva su Action y su slot
+  ok   - es, primera carga: cada curva sigue en 'Subordinar'
+  ok   - es, primera carga: los drivers de otro objeto tambien
+  ok   - es, primera carga: conserva su Action y su slot
+  ok   - es, recarga: cada curva sigue en 'Subordinar'
+  ok   - es, recarga: los drivers de otro objeto tambien
+  ok   - es, recarga: conserva su Action y su slot
+
+=== P5-02: nodo activo y textura de Solid ===
+  ok   - material, Host: activo Color, textura Color
+  ok   - material, primera carga: ('Color', ['Color'])
+  ok   - material, recarga: ('Color', ['Color'])
+  ok   - material, Host: activo Math, textura Color
+  ok   - material, primera carga: ('Math', ['Color'])
+  ok   - material, recarga: ('Math', ['Color'])
+  ok   - material, Host: activo Math, textura None
+  ok   - material, primera carga: ('Math', [])
+  ok   - material, recarga: ('Math', [])
+  ok   - material, Host: activo None, textura None
+  ok   - material, primera carga: (None, [])
+  ok   - material, recarga: (None, [])
+  ok   - World, Host: activo Color, textura Color
+  ok   - World, primera carga: ('Color', ['Color'])
+  ok   - World, recarga: ('Color', ['Color'])
+  ok   - World, Host: activo Math, textura Color
+  ok   - World, primera carga: ('Math', ['Color'])
+  ok   - World, recarga: ('Math', ['Color'])
+  ok   - World, Host: activo Math, textura None
+  ok   - World, primera carga: ('Math', [])
+  ok   - World, recarga: ('Math', [])
+  ok   - World, Host: activo None, textura None
+  ok   - World, primera carga: (None, [])
+  ok   - World, recarga: (None, [])
+  ok   - grupo, Host: activo Color, textura Color
+  ok   - grupo, primera carga: ('Color', ['Color'])
+  ok   - grupo, recarga: ('Color', ['Color'])
+  ok   - grupo, Host: activo Math, textura Color
+  ok   - grupo, primera carga: ('Math', ['Color'])
+  ok   - grupo, recarga: ('Math', ['Color'])
+  ok   - grupo, Host: activo Math, textura None
+  ok   - grupo, primera carga: ('Math', [])
+  ok   - grupo, recarga: ('Math', [])
+  ok   - grupo, Host: activo None, textura None
+  ok   - grupo, primera carga: (None, [])
+  ok   - grupo, recarga: (None, [])
+  ok   - un cambio de nodo activo llega por delta
+  ok   - si el nodo no existe, queda activo el de salida
+  ok   - el nodo activo no cambia la salida que se renderiza
+  ok   - un grupo sin nodo de salida carga sin error
+  ok   - un dump anterior al parche carga sin error
+
+=== P5-03: orden de los pesos por vertice ===
+  ok   - malla, Host: el orden de partida no es el de los grupos
+  ok   - malla, primera carga: mismos pesos en el mismo orden
+  ok   - malla, primera carga: mismos grupos, tambien el vacio
+  ok   - malla, recarga: mismos pesos en el mismo orden
+  ok   - malla, recarga: mismos grupos, tambien el vacio
+  ok   - malla: un cambio de pesos llega por delta
+  ok   - malla: una sesion guardada antes del parche carga sus pesos
+  ok   - lattice, Host: el orden de partida no es el de los grupos
+  ok   - lattice, primera carga: mismos pesos en el mismo orden
+  ok   - lattice, primera carga: mismos grupos, tambien el vacio
+  ok   - lattice, recarga: mismos pesos en el mismo orden
+  ok   - lattice, recarga: mismos grupos, tambien el vacio
+  ok   - lattice: un cambio de pesos llega por delta
+  ok   - lattice: una sesion guardada antes del parche carga sus pesos
+  ok   - Grease Pencil con grupos no rompe el dump
+
+=== P5-04 B: modificadores y suavizado de curvas ===
+  ok   - Host: la entrada y salida gradual de partida es 4 y 30
+  ok   - primera carga: el modificador Noise llega igual
+  ok   - primera carga: el modificador Generator llega igual
+  ok   - primera carga: el modificador Limits llega igual
+  ok   - primera carga: el modificador Envelope llega igual
+  ok   - primera carga: cada curva conserva su suavizado
+  ok   - primera carga: la curva vale lo mismo (0.000000)
+  ok   - recarga: el modificador Noise llega igual
+  ok   - recarga: el modificador Generator llega igual
+  ok   - recarga: el modificador Limits llega igual
+  ok   - recarga: el modificador Envelope llega igual
+  ok   - recarga: cada curva conserva su suavizado
+  ok   - recarga: la curva vale lo mismo (0.000000)
+  ok   - un dump anterior al parche carga sin error
+  ok   - driver, primera carga: llegan los 4 modificadores de su curva
+  ok   - driver, primera carga: mismo resultado (2.2798, Host 2.2798)
+  ok   - driver, recarga: llegan los 4 modificadores de su curva
+  ok   - driver, recarga: mismo resultado (2.2798, Host 2.2798)
+  ok   - una curva con ciclos conserva las asas de sus keyframes
+  ok   - y un driver con ciclos tambien
+  ok   - un modificador sin nombre no obliga a crear el driver otra vez
+  ok   - una sesion guardada antes del parche carga los modificadores
+
+=== P5-04 A: recarga de un rig sin cambios ===
+  ok   - no se reconstruyen: constraints de los huesos
+  ok   - no se reconstruyen: constraints del objeto
+  ok   - no se reconstruyen: drivers
+  ok   - no se reconstruyen: huesos
+  ok   - no se reconstruyen: constraints de los huesos
+  ok   - no se reconstruyen: constraints del objeto
+  ok   - no se reconstruyen: drivers
+  ok   - no se reconstruyen: huesos
+  ok   - no se reconstruyen: constraints de los huesos
+  ok   - no se reconstruyen: constraints del objeto
+  ok   - no se reconstruyen: drivers
+  ok   - no se reconstruyen: huesos
+  ok   - llega el cambio de un constraint
+  ok   - y no se toca nada de los otros huesos
+  ok   - llega el cambio de un driver
+  ok   - y los demas drivers siguen siendo los mismos (5)
+
+=== P5-04 A: lo cambiado en el Cliente se corrige ===
+  ok   - se aplica una diferencia de 0.00002
+WARNING:root:Action 'client' lost keyframes on reload: 11 -> 10 (payload carried 3 curve(s))
+C:\Users\israe\Desktop\add-on-multi-user-v0.8.2\tests\test_fase5.py:1146: DeprecationWarning: 'Material.use_nodes'
+is expected to be removed in Blender 6.0
+  host.use_nodes = True
+C:\Users\israe\Desktop\add-on-multi-user-v0.8.2\tests\test_fase5.py:1146: DeprecationWarning: 'World.use_nodes' is
+expected to be removed in Blender 6.0
+  host.use_nodes = True
+C:\Users\israe\Desktop\add-on-multi-user-v0.8.2\tests\test_fase5.py:1346: DeprecationWarning: 'Material.use_nodes'
+is expected to be removed in Blender 6.0
+  material.use_nodes = True
+WARNING:root:Action 'rig' lost keyframes on reload: 13 -> 4 (payload carried 1 curve(s))
+  ok   - una de 0.000005 queda dentro de la tolerancia
+  ok   - la rotacion vuelve con su modo
+  ok   - vuelve el constraint borrado y se va el agregado
+  ok   - vuelve el driver borrado y se va el agregado
+  ok   - el driver editado vuelve a su expresion
+  ok   - los drivers invalidos (3) se crean de nuevo
+  ok   - un hueso movido en modo edicion vuelve a su sitio
+
+=== P5-04 A: Cliente en pausa en otro fotograma ===
+  ok   - primera carga: objeto, hueso y driver en su fotograma: [4.0, 4.0, 21.0]
+  ok   - recarga: objeto, hueso y driver en su fotograma: [4.0, 4.0, 21.0]
+
+=== P5-04 A: radios de los huesos conectados ===
+  ok   - Host: los dos radios de partida son distintos
+  ok   - llega el radio de la cola del padre
+  ok   - la recarga no reconstruye los huesos
+
+=== P5-04 A: recarga de una accion ===
+  ok   - sin cambios no se escriben curvas: []
+  ok   - un keyframe nuevo escribe su curva: [2]
+  ok   - y el keyframe llega
+  ok   - las curvas tocadas en el Cliente vuelven: [0, 1]
+
+=== P5-04 A: recarga de una malla con pesos y shape keys ===
+  ok   - sin cambios: los pesos no se reconstruyen
+  ok   - sin cambios: las shape keys no se reconstruyen
+  ok   - sin cambios: los modificadores no se reconstruyen
+  ok   - otro valor de shape key: los pesos no se reconstruyen
+  ok   - otro valor de shape key: las shape keys no se reconstruyen
+  ok   - el valor de la shape key se corrige
+  ok   - un peso cambiado: los pesos se reconstruyen
+  ok   - un peso cambiado: las shape keys no se reconstruyen
+  ok   - el peso y el modificador se corrigen
+  ok   - una shape key deformada: los pesos no se reconstruyen
+  ok   - una shape key deformada: las shape keys se reconstruyen
+  ok   - la shape key se corrige y conserva su driver
+  ok   - un vertice movido vuelve, con sus pesos y shape keys
+
+=== P5-04 A: recarga de nodos ===
+  ok   - material: no se reconstruyen los nodos
+  ok   - material: el nodo activo se corrige: ('Math', ['Color'])
+  ok   - material: el valor y el enlace tocados se corrigen
+  ok   - World: no se reconstruyen los nodos
+  ok   - World: el nodo activo se corrige: ('Math', ['Color'])
+  ok   - World: el valor y el enlace tocados se corrigen
+  ok   - grupo: no se reconstruyen los nodos
+  ok   - grupo: el nodo activo se corrige: ('Math', ['Color'])
+  ok   - grupo: el valor y el enlace tocados se corrigen
+
+=== P5-05: editar una accion en el Host ===
+  ok   - insertar un keyframe: llega igual
+  ok   - insertar un keyframe: solo viaja lo que cambia (1056 de 19641 bytes)
+  ok   - insertar en un hueso con comilla en el nombre: llega igual
+  ok   - insertar en un hueso con comilla en el nombre: solo viaja lo que cambia (1045 de 19683 bytes)
+  ok   - mover un keyframe: llega igual
+  ok   - mover un keyframe: solo viaja lo que cambia (247 de 19725 bytes)
+  ok   - cambiar la interpolacion: llega igual
+  ok   - cambiar la interpolacion: solo viaja lo que cambia (135 de 19725 bytes)
+  ok   - borrar un keyframe: llega igual
+  ok   - borrar un keyframe: solo viaja lo que cambia (994 de 19725 bytes)
+  ok   - curva nueva: llega igual
+  ok   - curva nueva: solo viaja lo que cambia (464 de 19683 bytes)
+  ok   - borrar una curva del medio: llega igual
+  ok   - borrar una curva del medio: solo viaja lo que cambia (554 de 19858 bytes)
+  ok   - insertar en varias curvas a la vez: llega igual
+  ok   - insertar en varias curvas a la vez: solo viaja lo que cambia (3051 de 19595 bytes)
+  ok   - sin cambios no se envia nada
+
+=== P5-05: cambios entre dos volcados cualesquiera ===
+  ok   - 1500 pares al azar llegan iguales (0 mal)
+
+=== P5-05: coste en el Host ===
+  ok   - rig sin cambios: ni DeepDiff ni envio
+  ok   - esqueleto sin cambios: ni DeepDiff ni envio
+  ok   - material sin cambios: ni DeepDiff ni envio
+  ok   - 10 huesos: comparar cuesta menos que leer (leer 0.0075 s, sin cambios 0.0001 s, un keyframe 0.0010 s)
+  ok   - 100 huesos: comparar cuesta menos que leer (leer 0.0723 s, sin cambios 0.0006 s, un keyframe 0.0012 s)
+  ok   - 500 huesos: comparar cuesta menos que leer (leer 0.3745 s, sin cambios 0.0032 s, un keyframe 0.0048 s)
+
+=== P5-05: lecturas rapidas ===
+  ok   - keyframes: interpolation
+  ok   - keyframes: easing
+  ok   - keyframes: handle_left_type
+  ok   - keyframes: type
+  ok   - malla recien creada
+  ok   - malla con costuras, bordes, suavizado y materiales
+  ok   - malla con un atributo ajeno del mismo nombre
+  ok   - malla vacia
+
+=== P5-05: imagenes ===
+  ok   - un archivo sin cambios no se vuelve a leer
+  ok   - un archivo cambiado llega, aunque mida lo mismo
+  ok   - empaquetadas sin cambios: una lectura por vez: [(1, []), (1, []), (1, []), (1, [])]
+  ok   - un ajuste nuevo llega al momento
+  ok   - otro contenido llega al momento
+  ok   - otro contenido del mismo tamano llega por turno: [[], [0], [], []]
+
+=== P5-05b: cambiar de fotograma en el Host ===
+  ok   - sin cambio de fotograma se envia al momento
+  ok   - al cambiar de fotograma no se lee nada: []
+  ok   - mientras no se detiene, espera
+  ok   - al detenerse se envia lo que cambio: ['material', 'action']
+  ok   - sin leer los objetos que solo se animan: ['material', 'action']
+  ok   - y no se repite
+  ok   - un objeto sin animacion que se movio se envia
+  ok   - un keyframe despues del scrub se envia al momento
+  ok   - y tambien despues de reproducir la animacion
+  ok   - lo que restaura un deshacer se envia
+  ok   - no se envia en mitad de un arrastre
+  ok   - al terminar la sesion se olvida lo pendiente
+  ok   - el Cliente no deja nada pendiente
+
+=== P5-06: como se dibujan los huesos ===
+  ok   - primera carga: cada hueso apunta como el hueso que toma de guia
+  ok   - primera carga: custom_shape_translation llega: (1.0, 2.0, 3.0)
+  ok   - primera carga: custom_shape_rotation_euler llega: (0.5, 0.25, 0.125)
+  ok   - primera carga: custom_shape_wire_width llega: 4.0
+  ok   - primera carga: use_transform_at_custom_shape llega: True
+  ok   - primera carga: use_transform_around_custom_shape llega: True
+  ok   - primera carga: hide llega: True
+  ok   - recarga: cada hueso apunta como el hueso que toma de guia
+  ok   - recarga: custom_shape_translation llega: (1.0, 2.0, 3.0)
+  ok   - recarga: custom_shape_rotation_euler llega: (0.5, 0.25, 0.125)
+  ok   - recarga: custom_shape_wire_width llega: 4.0
+  ok   - recarga: use_transform_at_custom_shape llega: True
+  ok   - recarga: use_transform_around_custom_shape llega: True
+  ok   - recarga: hide llega: True
+  ok   - cambiarlo o quitarlo en el Host tambien llega
+  ok   - un dump anterior al parche carga sin error
+
+=== P5-06: tipos de asa de las curvas Bezier ===
+  ok   - primera carga: llegan los tipos: [('AUTO', 'AUTO'), ('VECTOR', 'VECTOR'), ('ALIGNED', 'ALIGNED'), ('FREE', 'FREE')]
+  ok   - primera carga: y las asas quedan en su sitio (0.000000)
+  ok   - recarga: llegan los tipos: [('AUTO', 'AUTO'), ('VECTOR', 'VECTOR'), ('ALIGNED', 'ALIGNED'), ('FREE', 'FREE')]
+WARNING:root:Action 'rig' lost keyframes on reload: 13 -> 4 (payload carried 1 curve(s))
+  ok   - recarga: y las asas quedan en su sitio (0.000000)
+  ok   - al mover un punto, las asas automaticas responden igual
+  ok   - un dump anterior al parche carga sin error
+
+=== P5-06: silenciado y extrapolacion de las curvas ===
+  ok   - primera carga: llegan los dos ajustes: [('LINEAR', False), ('CONSTANT', True)]
+  ok   - primera carga: la curva sigue igual despues del ultimo keyframe
+  ok   - recarga: llegan los dos ajustes: [('LINEAR', False), ('CONSTANT', True)]
+  ok   - recarga: la curva sigue igual despues del ultimo keyframe
+  ok   - dejar de silenciarla tambien llega
+  ok   - un dump anterior al parche carga sin error
+  ok   - un driver silenciado llega silenciado
+
+=== P5-06: una transformacion terminada no sigue en curso ===
+  ok   - soltar el hueso basta para volver a enviar
+  ok   - un arrastre se detecta aunque sea el primero
+  ok   - tambien en otra ventana o debajo de otro operador
+  ok   - otro operador en curso no detiene el envio
+
+=== P5-06: keyframes temporales del Cliente ===
+  ok   - el temporal esta puesto
+  ok   - si llega la Action de otro objeto, el temporal se quita al terminar
+  ok   - tampoco queda si llega un material animado
+  ok   - si llega la Action, queda el keyframe del Host
+  ok   - si llega el objeto y con el su Action, queda el keyframe del Host
+  ok   - si el rig cambia de Action, se quita de la anterior
+  ok   - y pasa a la nueva
+  ok   - de donde tambien se quita al terminar
+  ok   - si el rig recibe una Action durante el arrastre, la conserva
+  ok   - sin dejar la Action temporal
+
+=== P5-07: que es una edicion de un objeto ===
+  ok   - rig: sin tocarlo, nada
+  ok   - skin: sin tocarlo, nada
+  ok   - RigData: sin tocarlo, nada
+  ok   - posar un hueso no lo es, ni lo que mueve con drivers
+  ok   - (los drivers se movieron)
+  ok   - ni la malla que deforma, aunque cambie una shape key con driver
+  ok   - ni una propiedad que escribe la animacion
+  ok   - ni mover un objeto animado
+  ok   - ni mover un objeto que ya va por el canal en vivo
+  ok   - mover otro objeto sin animacion si lo es
+  ok   - si lo es: un constraint de hueso nuevo
+  ok   -    y no se repite
+  ok   - si lo es: la influencia de un constraint
+  ok   -    y no se repite
+  ok   - si lo es: el peso de un destino
+  ok   -    y no se repite
+  ok   - si lo es: una propiedad de hueso
+  ok   -    y no se repite
+  ok   - si lo es: una propiedad de hueso nueva
+  ok   -    y no se repite
+  ok   - si lo es: el modo de rotacion
+  ok   -    y no se repite
+  ok   - si lo es: la forma de un hueso
+  ok   -    y no se repite
+  ok   - si lo es: bloquear un canal de IK
+  ok   -    y no se repite
+  ok   - si lo es: un driver
+  ok   -    y no se repite
+  ok   - si lo es: dejar el objeto sin Action
+  ok   -    y no se repite
+  ok   - si lo es: la visualizacion
+  ok   -    y no se repite
+  ok   - si lo es: un hueso que no deforma
+  ok   -    y no se repite
+  ok   - si lo es: el nombre
+  ok   -    y no se repite
+  ok   - si lo es: el color
+  ok   -    y no se repite
+  ok   - si lo es: no renderizar
+  ok   -    y no se repite
+  ok   - si lo es: un modificador nuevo
+  ok   -    y no se repite
+  ok   - si lo es: un valor de modificador
+  ok   -    y no se repite
+  ok   - si lo es: el orden de los modificadores
+  ok   -    y no se repite
+  ok   - si lo es: quitar un modificador
+  ok   -    y no se repite
+  ok   - si lo es: un constraint de objeto
+  ok   -    y no se repite
+  ok   - si lo es: quitarlo
+  ok   -    y no se repite
+  ok   - si lo es: un peso
+  ok   -    y no se repite
+  ok   - si lo es: un grupo de vertices
+  ok   -    y no se repite
+  ok   - si lo es: el valor de una shape key
+  ok   -    y no se repite
+  ok   - si lo es: la forma de una shape key
+  ok   -    y no se repite
+  ok   - si lo es: quitar una shape key
+  ok   -    y no se repite
+  ok   - si lo es: quitar el padre
+  ok   -    y no se repite
+
+=== P5-07: editar con algo seleccionado ===
+  ok   - soltar una pose no envia nada, ni lee nada entero: []
+  ok   - lo compara en pasos cortos: 42 pasos
+  ok   - un constraint de hueso se envia al momento: ['rig']
+  ok   - sin la pose, que no tiene keyframe
+  ok   - y no se repite
+  ok   - un ajuste de hueso de la armadura se envia
+  ok   - un modificador de otro objeto se envia
+  ok   - mover el objeto seleccionado no se envia
+  ok   - su visualizacion si, sin el movimiento: ['box'] 0.0
+  ok   - mover uno que no lo esta se envia
+  ok   - deseleccionar antes de que se envie no lo pierde
+  ok   - aplicar la transformacion envia malla y objeto: ['box', 'box']
+  ok   - un padre nuevo va con su transformacion
+  ok   - en mitad de un arrastre no se envia
+  ok   - y al soltar si
+  ok   - mientras un valor cambia, espera
+  ok   - y mientras cambia el fotograma
+  ok   - un objeto en modo edicion espera sin parar a los demas
+  ok   - un deshacer hace empezar la comparacion de nuevo
+  ok   - al terminar la sesion se olvida lo pendiente
+  ok   - el Cliente no compara nada
+
+356/356 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_livesync_584sacg6\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_livesync_584sacg6\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_livesync_584sacg6\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+WARNING:root:Animation dep stranded-action is stranded in state 3; forcing it back to UP
+Staged package at C:\Users\israe\AppData\Local\Temp\mu_livesync_584sacg6
+
+=== Addon registration ===
+  ok   - WindowManager.session exists
+  ok   - DD-50: global_live_sync property removed
+  ok   - pose_live_sync property registered
+  ok   - clients property still registered (not clobbered)
+  ok   - DD-50: wm.session_toggle_live_sync operator removed
+  ok   - wm.session_datablock_commit operator still registered
+  ok   - DD-50: global_live_sync attribute absent
+  ok   - pose_live_sync defaults to on
+  ok   - DD-50: shared_data.session.live_sync_nodes removed
+  ok   - DD-50: session state intact (applied_updates preserved)
+  ok   - LiveSyncTimer defined
+
+=== Wire format ===
+  ok   - single message round-trips
+  ok   - batched messages decode
+  ok   - partial header yields nothing
+  ok   - split delivery reassembles
+
+=== Matrix serialization ===
+  ok   - serializes to 4 rows
+  ok   - each row has 4 components
+  ok   - matrix survives the round-trip
+  ok   - decompose recovers the translation
+
+=== TCP transport ===
+  ok   - viewer connects to the broadcaster
+  ok   - message is delivered intact
+  ok   - receiver reports disconnected after stop
+
+=== Temporary keyframe overlay ===
+  ok   - state moves to INTERACTING on start
+  ok   - temp keyframe written at frame 30
+  ok   - Y channel written
+  ok   - one temp keyframe added to the curve
+  ok   - pre-existing keyframe at frame 1 untouched
+  ok   - pre-existing keyframe at frame 50 untouched
+  ok   - second update rewrites the same keyframe
+  ok   - no duplicate keyframe created
+  ok   - old frame cleared
+  ok   - overlay relocated to the new frame
+  ok   - cancel removes the keyframe
+  ok   - curve back to its original 2 keyframes
+  ok   - state returns to IDLE after end
+  ok   - no orphaned edit tracking left behind
+  ok   - missing rotation/scale curves created
+  ok   - curves we created are removed on confirm
+  ok   - confirm leaves no orphan keyframe
+
+=== Overwriting an existing keyframe (Case A) ===
+  ok   - existing keyframe overwritten with the edit
+  ok   - overwrite did not add a point
+  ok   - cancel restores the original keyframe value
+  ok   - cancel restores the original handle
+
+=== Edge cases ===
+  ok   - unknown armature ignored without tracking
+  ok   - unknown bone ignored without tracking
+  ok   - an update after end does not resurrect the overlay
+  ok   - no overlay tracked after a rejected revival
+  ok   - no-Action armature gets a temporary Action keyframe (D-60)
+  ok   - no-Action temporary Action removed and state restored (D-60)
+
+=== Update without a start ===
+  ok   - an update with no start still opens the overlay
+  ok   - temp keyframe written from the revived overlay
+
+=== Heartbeat re-sends an unchanged pose ===
+  ok   - the first update is broadcast
+  ok   - an unchanged pose is not re-broadcast
+  ok   - a heartbeat re-broadcasts the unchanged pose
+  ok   - a heartbeat does not count as motion
+
+=== Client timeline is never altered ===
+  ok   - viewer frame_current untouched by an overlay
+  ok   - overlay is written at the Host's frame, not the viewer's
+  ok   - viewer frame_current untouched by a Host scrub
+  ok   - overlay followed the Host's scrub
+  ok   - no frame-follow helper exists on the applier
+
+=== Host streamer ===
+  ok   - streamer starts IDLE
+  ok   - no traffic while no transform is running
+  ok   - streamer stays IDLE
+  ok   - reset returns to IDLE
+
+=== Commit control is one-shot after F1 removal (DD-50) ===
+  ok   - is_host() is False by default
+  ok   - no interactive transform detected while idle
+  ok   - streamer uses the shared transform predicate
+  ok   - a selected-but-not-dragged bone does not suppress porcelain
+  ok   - pose_stream_active() is True only during a real drag
+  ok   - DD-50: SessionToggleLiveSync operator class removed
+  ok   - DD-50: global_live_sync setting removed
+  ok   - Host draws the one-shot commit button (DD-50)
+  ok   - Host commit button is not a toggle (DD-50)
+  ok   - viewer draws the one-shot commit button (DD-50)
+  ok   - viewer commit button is not a toggle (DD-50)
+
+=== Failed apply leaves no stale marker ===
+  ok   - a failed apply leaves no marker behind
+  ok   - retrying a failed apply does not accumulate markers
+
+=== Armed push reaches the Action dependency ===
+  ok   - owned Action dependency committed
+  ok   - owned Action dependency published
+  ok   - second owned Action dependency published (DD-51: no COMMON)
+  ok   - Action owned by another user is left alone
+  ok   - non-Action dependencies are left alone
+  ok   - the node itself is not re-published by the helper
+  ok   - only a genuinely stranded Action is force-pushed
+  ok   - committable Actions push as deltas, not full payloads
+
+=== Action delta detects a moved keyframe ===
+  ok   - test scene exposes a location curve
+  ok   - moving a keyframe produces a non-empty delta
+
+=== Action delta chain round-trip ===
+  ok   - test scene exposes a location curve
+  ok   - inserting a keyframe at frame 75 produces a delta
+  ok   - sender node.data matches a fresh dump after the patch at 75
+  ok   - receiver matches a fresh dump after the insert at 75
+  ok   - inserting a keyframe at frame 90 produces a delta
+  ok   - sender node.data matches a fresh dump after the patch at 90
+  ok   - receiver matches a fresh dump after the insert at 90
+
+=== Action delta round-trip: move and delete ===
+  ok   - test scene exposes a location curve
+  ok   - move a keyframe: produces a non-empty delta
+  ok   - move a keyframe: sender node.data matches a fresh dump after patch
+  ok   - move a keyframe: receiver matches a fresh dump after patch
+  ok   - delete a keyframe: produces a non-empty delta
+  ok   - delete a keyframe: sender node.data matches a fresh dump after patch
+  ok   - delete a keyframe: receiver matches a fresh dump after patch
+
+=== Publish rights (owner only, DD-51) ===
+  ok   - the Host may publish a node it owns
+  ok   - a viewer may not publish, not even a node it owns
+  ok   - another peer's node is not publishable, not even by the Host
+  ok   - a missing node is never publishable
+
+=== Host-only explicit publish guards (AC-F1-1..6) ===
+  ok   - AC-F1-1: Host may publish an owned node
+  ok   - AC-F1-1: allowed Host publish emits no warning
+  ok   - AC-F1-1: Client may not publish
+  ok   - AC-F1-1: denied Client publish emits a WARNING
+  ok   - AC-F1-1: missing node is not publishable
+  ok   - AC-F1-1: missing node emits a WARNING
+  ok   - AC-F1-2: Client commit returns CANCELLED
+  ok   - AC-F1-2: Client commit emits a WARNING
+  ok   - AC-F1-2: Client remove returns CANCELLED
+  ok   - AC-F1-2: Client remove emits a WARNING
+  ok   - AC-F1-2: Client explicit routes emit zero porcelain calls
+  ok   - AC-F1-3: Host commit still commits and force-pushes
+  ok   - AC-F1-3: Host remove still calls porcelain.rm
+  ok   - AC-F1-4: SessionCommit.poll stays True
+  ok   - AC-F1-4: SessionPropertyRemoveOperator.poll stays True
+  ok   - DD-50: Host and Client both draw the one-shot commit button
+  ok   - DD-50: global_live_sync setting removed
+
+=== Action reload reuses slots and prunes ===
+  ok   - the reload keeps exactly one slot
+  ok   - the slot was reused rather than recreated (identifier survives)
+  ok   - a curve the dump does not carry is pruned
+  ok   - the reload preserved the dumped keyframes exactly
+  ok   - a dumped curve is still present after reload
+  ok   - the curve keeps the FCurveGroup the dump recorded
+
+=== Modifier object refs survive a reload ===
+  ok   - the Armature modifier was dumped
+  ok   - the modifier exists after the reload
+  ok   - the Armature modifier kept its target object
+  ok   - a non-Armature object reference is resolved too
+
+=== Multi-turn rotation is preserved ===
+  ok   - rotation_euler channel was keyed
+  ok   - 270 degrees is keyed as 270, not normalised to -90
+  ok   - the keyed value is not the matrix-decomposed one
+  ok   - a matrix-only payload still keys the overlay
+
+=== Invalidate overlays without restoring ===
+  ok   - the overlay wrote its temporary keyframe
+  ok   - invalidate drops the overlay bookkeeping
+  ok   - invalidate returns the applier to idle
+  ok   - invalidate leaves the applied curves untouched instead of restoring
+
+=== Unregister ===
+  ok   - addon unregistered cleanly
+
+140/140 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f1b_l20ah5am\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f1b_l20ah5am\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f1b_l20ah5am\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+WARNING:root:PublicationPolicy: blocked Node from Client (viewers never publish the shared graph)
+WARNING:root:PublicationPolicy: blocked Commit from Client (viewers never publish the shared graph)
+WARNING:root:PublicationPolicy: blocked Delete from Client (viewers never publish the shared graph)
+WARNING:root:PublicationPolicy: blocked ServerSnapshot from Client (viewers never publish the shared graph)
+WARNING:root:PublicationPolicy: stripped non-presence metadata keys ['frame_set', 'scene_payload']
+WARNING:root:PublicationPolicy: dropped UpdateUserMetadata with no allowed presence keys (keys=['frame_set',
+'nodes'])
+WARNING:root:PublicationPolicy: stripped non-presence metadata keys ['frame_set', 'scene_payload']
+WARNING:root:PublicationPolicy: dropped UpdateUserMetadata with no allowed presence keys (keys=['frame_set',
+'nodes'])
+WARNING:root:Authoritative host connection lost; graph is now read-only for all peers (no promotion, no rebind in
+1b).
+WARNING:root:Rejected ServerSnapshot from non-authoritative peer b'viewer' (state='INIT').
+WARNING:root:Rejected ServerSnapshot from non-authoritative peer b'viewer' (state='SET').
+WARNING:root:Rejected ServerSnapshot from non-authoritative peer b'viewer' (state='END').
+WARNING:root:Rejected Delete from non-authoritative peer b'viewer'.
+WARNING:root:Rejected live data update from non-authoritative peer b'viewer'.
+WARNING:root:Authoritative host connection lost; graph is now read-only for all peers (no promotion, no rebind in
+1b).
+WARNING:root:Rejected live data update from non-authoritative peer b'viewer'.
+Staged package at C:\Users\israe\AppData\Local\Temp\mu_f1b_l20ah5am
+
+=== Schema declarativo (P1B-01, AC-F1B-15..18) ===
+  ok   - AC-F1B-15: SCHEMA_VERSION == 1
+  ok   - AC-F1B-15: schema importable sin bpy
+  ok   - AC-F1B-18: presence keys == lista ├║nica de la orden
+  ok   - AC-F1B-16: las 10 propiedades DD-03 declaradas
+  ok   - AC-F1B-16: capa armadura/bone collections declarada
+  ok   - AC-F1B-16: entries DD-03 marcadas legacy_phase7 (no implementadas)
+  ok   - AC-F1B-17: kinds R1 declarados
+  ok   - pose declarado active
+  ok   - AC-F1B-17: object_transform active (fase 1c, D-57)
+  ok   - AC-F1B-17: object_transform entity_key = object_uuid
+  ok   - filter_presence_metadata elimina claves desconocidas
+  ok   - filter tolera non-dict
+  ok   - filter devuelve {} si no hay claves permitidas
+
+=== PublicationPolicy local (P1B-02, AC-F1B-01..06) ===
+  ok   - AC-F1B-01: Repository.push consulta la pol├¡tica
+  ok   - AC-F1B-01: porcelain.commit local no consulta la puerta
+  ok   - AC-F1B-02: Cliente no env├¡a Node/Commit/Delete/ServerSnapshot (0 sends)
+  ok   - AC-F1B-03: Cliente s├¡ env├¡a Auth/Snapshot/RequestServerInfo/Disconnect/presencia
+  ok   - AC-F1B-04: Host env├¡a las mismas mutaciones de grafo que antes
+  ok   - AC-F1B-05 (host): metadata saneada se env├¡a
+  ok   - AC-F1B-05 (host): en el wire solo viajan claves de presencia
+  ok   - AC-F1B-05 (host): metadata 100% prohibida se descarta
+  ok   - AC-F1B-05 (client): metadata saneada se env├¡a
+  ok   - AC-F1B-05 (client): en el wire solo viajan claves de presencia
+  ok   - AC-F1B-05 (client): metadata 100% prohibida se descarta
+  ok   - Repository sin pol├¡tica (server bare) conserva comportamiento legacy
+  ok   - AC-F1B-06: handlers.can_publish sigue presente
+  ok   - AC-F1B-06: guarda de rol fase 1 sigue activa (viewer no publica)
+
+=== Host lease y Auth extendido (P1B-03, AC-F1B-11/13/14) ===
+  ok   - Host con lease autentica
+  ok   - AC-F1B-11: lease correcto -> authoritative
+  ok   - autoridad ligada a la conexi├│n del Host
+  ok   - viewer sin lease autentica
+  ok   - viewer sin lease NO es autoritativo
+  ok   - lease incorrecto autentica como viewer
+  ok   - lease incorrecto NO gana autoridad
+  ok   - peer sin lease autentica como viewer
+  ok   - AC-F1B-14: sin lease NO es Host (autoridad solo por lease)
+  ok   - segundo peer con lease autentica
+  ok   - lease ya consumado: sin rebind
+  ok   - AC-F1B-13: autoridad perdida -> nadie autoritativo
+  ok   - AC-F1B-13: viewer no promovido
+  ok   - reconexi├│n con lease autentica
+  ok   - AC-F1B-13: sin rebind de autoridad en 1b
+  ok   - servidor sin lease: viewer sigue viewer
+  ok   - servidor sin lease: grafo read-only
+
+=== Enforcement de grafo en servidor (P1B-04, AC-F1B-10..14) ===
+  ok   - AC-F1B-10: INIT de viewer no cambia estado
+  ok   - INIT de viewer recibe respuesta
+  ok   - AC-F1B-10: INIT de viewer -> REJECTED
+  ok   - AC-F1B-10: SET de viewer descartado sin efecto
+  ok   - AC-F1B-10: END de viewer descartado sin efecto
+  ok   - AC-F1B-11: INIT de Host aceptado
+  ok   - AC-F1B-11: Host recibe ACCEPTED
+  ok   - AC-F1B-10: Delete de viewer rechazado antes de aplicar/reenviar
+  ok   - AC-F1B-11: Delete de Host aplicado
+  ok   - Delete de Host reenviado a todos los clientes
+  ok   - AC-F1B-10: update live de viewer rechazado antes de commit/broadcast
+  ok   - AC-F1B-11: update live de Host aplicado
+  ok   - update de Host reenviado al viewer
+  ok   - AC-F1B-13: tras perder Host, viewer sigue sin poder mutar
+
+=== Filtro de presencia en servidor (P1B-04, AC-F1B-12/18) ===
+  ok   - AC-F1B-12: servidor guarda solo claves de presencia
+  ok   - presencia saneada reenviada al otro peer
+  ok   - AC-F1B-18: en el wire solo viajan claves del schema (HOST_LEASE forjado filtrado)
+  ok   - AC-F1B-12: metadata 100% prohibida descartada sin efecto
+  ok   - AC-F1B-12: presencia no muta el grafo
+
+=== Plumbing del lease CLI->servidor->Auth (P1B-03) ===
+  ok   - Session.host genera lease con secrets
+  ok   - --host-lease viaja al subprocess y existe en el CLI
+  ok   - comparaci├│n de lease en tiempo constante
+  ok   - HOST_LEASE en Auth.data y en el dispatch de Auth
+  ok   - Session.host lanza el subprocess del servidor
+  ok   - Popen incluye --host-lease
+  ok   - Popen incluye --host-lease
+  ok   - lease aleatorio y distinto por sesi├│n
+  ok   - el mismo lease llega a connect()
+  ok   - connect(host_lease=...) incluye HOST_LEASE en Auth
+  ok   - connect() sin lease NO env├¡a HOST_LEASE (viewer)
+
+=== Presence no invasiva ÔÇö checks est├íticos (P1B-05, AC-F1B-24/25/26) ===
+  ok   - AC-F1B-24: presence.py no ejecuta frame_set ni asigna frame_current
+  ok   - AC-F1B-24: interface/timers/handlers no ejecutan frame_set
+  ok   - AC-F1B-25: ├║nica asignaci├│n de frame_current est├í en SessionSnapTimeOperator
+  ok   - AC-F1B-24: rama UpdateUserMetadata de Session.listen solo actualiza metadata
+  ok   - AC-F1B-26: frame_change_pre publica presencia (UpdateUserMetadata), no grafo
+
+=== Presence no invasiva ÔÇö din├ímico en Blender (P1B-05, VP-21) ===
+  ok   - AC-F1B-24: UpdateUserMetadata remoto (frame 42) no mueve el frame local (7)
+  ok   - AC-F1B-24: la presencia remota s├¡ se guarda para la UI
+  ok   - AC-F1B-24: UpdateClientsState remoto (frame 99) no mueve el frame local (7)
+  ok   - UpdateClientsState reemplaza online_users sin tocar timeline
+  ok   - AC-F1B-25: snap expl├¡cito activo S├ì sigue el frame remoto (42)
+  ok   - AC-F1B-25: desactivar snap detiene el seguimiento (CANCELLED)
+  ok   - AC-F1B-26: update_client_frame emite UpdateUserMetadata
+  ok   - AC-F1B-26: payload de presencia lleva el frame local actual
+
+=== InteractionRegistry (P1B-06, AC-F1B-19..23) ===
+  ok   - AC-F1B-19: R1 declara solo pose y object_transform
+  ok   - AC-F1B-21: en 1c pose y object_transform activos (re-gating autorizado)
+  ok   - AC-F1B-21: object_transform activo con adapters HostObjectStreamer/ClientObjectApplier (D-57)
+  ok   - AC-F1B-20: descriptor pose apunta a las clases existentes
+  ok   - AC-F1B-22: mensaje legacy de pose sin kind se acepta como pose
+  ok   - kind=pose expl├¡cito se acepta
+  ok   - AC-F1B-21/23: object_transform se acepta en 1c (re-gating autorizado)
+  ok   - AC-F1B-23: kind desconocido se ignora
+  ok   - canal incorrecto se ignora
+  ok   - acci├│n no declarada se ignora
+  ok   - non-dict se ignora de forma segura
+  ok   - AC-F1B-20: resolve_adapters devuelve las clases existentes (sin duplicar m├íquina de estados)
+
+=== InteractionRegistry en el engine (P1B-06, din├ímico Blender) ===
+  ok   - AC-F1B-23: engine aplica pose (legacy + expl├¡cita) a su applier; ignora unknown/canal incorrecto
+  ok   - AC-F1B-23/D-57: object_transform se enruta a object_applier (re-gating autorizado), no al de pose
+  ok   - el drenado no rompe el receptor ni deja mensajes prohibidos pendientes
+  ok   - AC-F1B-22: coalescing de pose sin cambio observable (gana el update m├ís reciente)
+  ok   - AC-F1B-22: orden start/update/end preservado
+
+=== VP-17 ┬À captura scripted de pose (P1B-07, AC-F1B-22) ===
+  ok   - VP-17: la captura contiene start/update/end
+  ok   - VP-17: mensajes de pose sin campo kind (wire format legacy intacto)
+  ok   - VP-17: campos obligatorios presentes por acci├│n (sin campos nuevos obligatorios)
+  ok   - VP-17: entidad (armature_uuid, bone_name) constante
+  ok   - VP-17: canal live_sync en todos los mensajes
+  ok   - VP-17: rotation_mode/canales euler XYZ consistentes
+  ok   - VP-17: cambio de frame observable en la captura
+  ok   - VP-17: deselecci├│n con pose aplicada produce end is_cancelled=False
+  ok   - VP-17: cancelaci├│n/restauraci├│n produce end is_cancelled=True
+
+113/113 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f1c_9cob5s1i\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f1c_9cob5s1i\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f1c_9cob5s1i\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+
+=== AC-F1C-01/08: InteractionRegistry activo (AC-16) y pose legacy ===
+  ok   - AC-F1C-01/AC-16: R1 declara solo pose y object_transform
+  ok   - AC-F1C-01: object_transform activo en 1c
+  ok   - AC-F1C-01: descriptor object_transform apunta a las clases y entity_key object_uuid
+  ok   - AC-F1C-01: schema LIVE_INTERACTION_ENTRIES object_transform active
+  ok   - AC-F1C-08: mensaje legacy de pose sin kind se sigue aceptando (VP-17)
+  ok   - AC-F1C-01: object_transform se acepta
+  ok   - AC-F1C-08: kind desconocido se ignora
+  ok   - AC-F1C-08: canal incorrecto se ignora
+  ok   - AC-F1C-08: acci├│n no declarada se ignora
+  ok   - AC-F1C-01: resolve_adapters_for devuelve las clases existentes
+
+=== AC-F1C-02: HostObjectStreamer start/update/end + multi-objeto ===
+  ok   - AC-F1C-02: streamer entra en INTERACTING
+  ok   - AC-F1C-02: start con kind/object_uuid
+  ok   - AC-F1C-02: update lleva canales de objeto
+  ok   - AC-F1C-02: transform_active cierto durante el drag
+  ok   - AC-F1C-02: end con is_cancelled=False al confirmar
+  ok   - AC-F1C-02: streamer vuelve a IDLE
+  ok   - AC-F1C-02: multi-objeto emite un start por object_uuid
+  ok   - AC-F1C-02: end por objeto; cancelado si no hubo cambio durable
+
+=== AC-F1C-03/VP-19: is_streaming cubre el drag de objeto ===
+  ok   - VP-19: sin stream -> is_streaming False
+  ok   - VP-19: drag de objeto -> is_streaming True (handlers suprime porcelain)
+  ok   - VP-19: drag de pose sigue reportando streaming (sin regresi├│n)
+  ok   - VP-19: reset -> False
+
+=== AC-F1C-04/07: overlay en Action utilizable; cancel restaura; timeline intacto ===
+  ok   - AC-F1C-06: sin Action temporal cuando hay Action utilizable
+  ok   - AC-F1C-07: Action gobernante intacta
+  ok   - AC-F1C-04: keyframe temporal de location al frame del Host con su valor
+  ok   - AC-F1C-07: el timeline del Cliente no se mueve (overlay al frame del Host)
+  ok   - AC-F1C-04: cancel elimina el keyframe temporal (sin hu├®rfano)
+
+=== AC-F1C-04: confirmar sin key real limpia el overlay (permanencia solo por porcelain) ===
+  ok   - AC-F1C-04: confirmar sin keyframe real del Host no deja key permanente
+  ok   - AC-F1C-04: applier vuelve a IDLE
+
+=== AC-F1C-06: sin Action -> Action temporal de objeto + limpieza ===
+  ok   - AC-F1C-06: exactamente un Action temporal de objeto
+  ok   - AC-F1C-06: Action temporal asignado al objeto
+  ok   - AC-F1C-06: keyframe temporal al frame del Host
+  ok   - AC-F1C-06: Action temporal eliminado al terminar
+  ok   - AC-F1C-06: Action previo (None) restaurado
+
+=== AC-F1C-06: Action con slots pero action_slot=None -> NO slots[0] ===
+  ok   - precond: action_slot None
+  ok   - AC-F1C-06: Action temporal creado (no escribe en slots[0])
+  ok   - AC-F1C-06: el Action original no gobernante queda intacto
+  ok   - AC-F1C-06: Action original restaurado
+  ok   - AC-F1C-06: slot original (None) restaurado
+
+=== AC-F1C-02: multi-objeto independiente en el Cliente ===
+  ok   - AC-F1C-02: dos overlays independientes
+  ok   - AC-F1C-02: terminar un objeto no afecta al otro
+
+=== AC-F1C-05: invalidate_overlays descarta sin restaurar (handoff durable) ===
+  ok   - precond: temporal presente
+  ok   - AC-F1C-05: temporal descartado sin restaurar
+  ok   - AC-F1C-05: overlays limpiados, applier IDLE
+
+=== AC-F1C-08: el applier de objeto no toca pose; mensajes sin object_uuid se ignoran ===
+  ok   - AC-F1C-08: mensaje de pose legacy no crea overlay de objeto
+
+=== AC-F1C-05: el Action temporal de objeto nunca se publica ===
+  ok   - AC-F1C-05: Action temporal de objeto ausente del grafo del repositorio
+
+46/46 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f1d_6azm1emr\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f1d_6azm1emr\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f1d_6azm1emr\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+
+=== AC-F1D-01/04: sin Action -> Action temporal + keyframe, limpieza ===
+  ok   - AC-F1D-01: exactly one temporary Action created
+  ok   - AC-F1D-01: temporary Action assigned to the armature
+  ok   - AC-F1D-01: temporary keyframe at Host frame with Host value
+  ok   - AC-F1D-04: temporary Action removed on end
+  ok   - AC-F1D-04: previous (None) Action restored
+
+=== AC-F1D-02: Action con slots pero action_slot=None -> NO slots[0] ===
+  ok   - precond: action_slot None
+  ok   - AC-F1D-02: temporary Action created (no slots[0] write)
+  ok   - AC-F1D-02: original non-governing Action untouched
+  ok   - AC-F1D-02: original Action restored
+  ok   - AC-F1D-02: original slot (None) restored
+
+=== AC-F1D-03: con Action utilizable -> comportamiento actual ===
+  ok   - AC-F1D-03: no temporary Action when usable
+  ok   - AC-F1D-03: governing Action kept
+  ok   - AC-F1D-03: overlay keyframe in governing slot
+
+=== AC-F1D-07: multi-hueso comparte un Action temporal ===
+  ok   - AC-F1D-07: one shared temporary Action
+  ok   - AC-F1D-07: survives while one user remains
+  ok   - AC-F1D-07: removed when last user ends
+
+=== AC-F1D-04/05: confirmar sin keyframe no persiste el temporal ===
+  ok   - AC-F1D-04: confirmed-without-keyframe still cleans the temporary Action
+
+=== VP-23 C / A-02: confirmar sin keyframe no deja hu├®rfano al cambiar hueso ===
+  ok   - confirm without keyframe cleans the overlay (no retained keyframe)
+  ok   - switching bone leaves no orphan keyframe of the previous bone
+
+=== AC-F1D-06: cleanup / invalidate_overlays descartan el temporal ===
+  ok   - AC-F1D-06: cleanup removes temporary Action
+  ok   - AC-F1D-06: invalidate drops temporary Action
+
+=== AC-F1D-08: el Action temporal nunca se publica ===
+  ok   - AC-F1D-08: temporary Action absent from repository graph
+
+22/22 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f2_t1lh2h7f\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f2_t1lh2h7f\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f2_t1lh2h7f\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+
+=== AC-F2-01: UUID es la ├║nica identidad (D-39) ===
+  ok   - AC-F2-01: resolve por UUID encuentra el datablock
+  ok   - AC-F2-01: sin fallback de nombre, un UUID distinto no resuelve (D-39)
+  ok   - AC-F2-01: BlObject.resolve es UUID-only
+  ok   - AC-F2-01: BlArmature.resolve es UUID-only
+
+=== AC-F2-02/03/05 + AC-03: Modo A adopta todo, sin duplicados ===
+  ok   - AC-F2-02: informe de adopci├│n (adopted=7)
+  ok   - AC-F2-02: Modo A sin hom├│nimos rechazados
+  ok   - AC-F2-05: UUID del Host estampado en los locales (6)
+  ok   - AC-03: sin duplicados tras apply (before={'objects': 2, 'meshes': 1, 'armatures': 1, 'collections': 1, 'actions': 1}, after={'objects': 2, 'meshes': 1, 'armatures': 1, 'collections': 1, 'actions': 1})
+  ok   - AC-F2-02: Modo A actualiza in situ, 0 creados / 0 renombrados
+  ok   - AC-03: el objeto conserva su malla adoptada (puntero intacto)
+  ok   - AC-F2-03: colecci├│n adoptada, sin Collection.001 (D-39c)
+  ok   - AC-F2-03: Action adoptada, sin Action.001 (D-39c)
+
+=== AC-F2-04: guard estructural O(1) + huella de 32 coords (D-39d) ===
+  ok   - AC-F2-04: huella acotada a 32 coordenadas
+  ok   - AC-F2-04: malla grande muestrea exactamente 32
+  ok   - AC-04: huella tolera ruido < 1e-4
+  ok   - AC-04: huella rechaza diferencia > 1e-4
+  ok   - AC-F2-04: guard O(1) rechaza distinto n┬║ de v├®rtices
+  ok   - AC-F2-04: guard de armadura por nombres de huesos
+
+=== AC-F2-04/07: Modo C hom├│nimos no se fusionan; el remoto cede (D-42) ===
+  ok   - AC-F2-04: hom├│nimo estructuralmente distinto NO adoptado (D-39d)
+  ok   - AC-F2-04: informe cuenta el hom├│nimo rechazado (1)
+  ok   - AC-F2-07/D-42: el local conserva su nombre exacto
+  ok   - AC-F2-07/D-42: el remoto cede a CubeMesh.001
+  ok   - AC-F2-05/D-43: el remoto construido lleva el UUID del Host
+
+=== AC-F2-06: nombre exacto sin normalizar espacios (DD-36) ===
+  ok   - AC-F2-06: 'Eyes ' conserva el espacio final
+  ok   - AC-F2-06: el objeto 'Eyes ' se adopta por nombre exacto
+  ok   - AC-F2-06: no se crea una variante normalizada 'Eyes'
+
+=== AC-02: la adopci├│n no altera los datos del Host ===
+  ok   - AC-02: los datos del Host permanecen intactos tras la adopci├│n
+  ok   - AC-02: el Host nunca se renombra ni re-UUID (INV-2/3)
+
+=== AC-F2-03: flags de colecci├│n preservados (D-39c) ===
+  ok   - AC-F2-03: el dump vuelca hide_viewport
+  ok   - AC-F2-03: el dump vuelca hide_render
+  ok   - AC-F2-03: el dump vuelca hide_select
+  ok   - AC-F2-03: el dump vuelca color_tag
+  ok   - AC-F2-03: load preserva hide_viewport/hide_render
+  ok   - AC-F2-03: load preserva hide_select/color_tag
+
+=== AC-F2-05: ficheros identificados por hash de contenido (D-43) ===
+  ok   - AC-F2-05: mismo contenido -> mismo hash
+  ok   - AC-F2-05: contenido distinto -> hash distinto
+  ok   - AC-F2-05: hash SHA-256 hex de 64 caracteres
+  ok   - AC-F2-05: BlFile.dump incluye el hash de contenido
+  ok   - AC-F2-05: el hash cambia al cambiar el contenido
+
+=== AC-F2-08: orden topol├│gico padres antes que hijos (DD-22) ===
+  ok   - AC-F2-08: el padre precede al hijo en el orden topol├│gico
+  ok   - AC-F2-08: la dependencia (malla) precede al dependiente
+  ok   - AC-F2-08: en la escena real, Parent se aplica antes que Child
+
+=== AC-F2-09: prohibido orphanados (DD-33) ===
+  ok   - AC-F2-09: el orphanado Rig est├í en el grafo del Host (parent de Child)
+  ok   - AC-F2-09: el orphanado Rig no queda creado (DD-33)
+  ok   - AC-F2-09: el objeto vinculado Child s├¡ existe
+  ok   - AC-F2-09: orphaned_objects detecta el no vinculado, no el vinculado
+
+46/46 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f3_rdj5nsx1\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f3_rdj5nsx1\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f3_rdj5nsx1\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+
+=== AC-F3-01: Hook conserva vertex_indices (DD-19) ===
+  ok   - AC-F3-01: vertex_indices preservados (got [0, 1, 2])
+
+=== AC-F3-02: matrix_inverse en espacio de reposo (DD-19) ===
+  ok   - AC-F3-02: matrix_inverse igual al reposo dumpeado (no pose)
+  ok   - AC-F3-02: ├¡ndices intactos tras re-aserci├│n de matriz
+
+=== AC-F3-03: payload Mirror/Displace/Shrinkwrap/Lattice (DD-19) ===
+  ok   - AC-F3-03: Mirror (mirror_object, eje, merge) preservado
+  ok   - AC-F3-03: Displace (strength, vertex_group) preservado
+  ok   - AC-F3-03: Shrinkwrap target preservado
+  ok   - AC-F3-03: Lattice object preservado
+
+=== AC-F3-04: create y update aplican el mismo dump (DD-20) ===
+  ok   - AC-F3-04: update no sobrescribe matrix_inverse con pose
+  ok   - AC-F3-04: update conserva vertex_indices
+  ok   - AC-F3-04: create y update producen el mismo rest
+
+10/10 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4_ywtgp45u\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f4_ywtgp45u\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f4_ywtgp45u\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+00:03.359  render           | Video append frame 1
+00:03.375  render           | Video append frame 2
+
+=== DIAGN├ôSTICO (informativo): Image.pack en este Blender ===
+  info - GENERATED.pack() -> packed_file=NO
+  info - GENERATED.pack(data=..) -> packed_file=s├¡
+
+=== AC-F4-01: dump transporta los datos empaquetados inline ===
+  ok   - precond: pack() produjo packed_file en el Host sint├®tico (FILE)
+  ok   - AC-F4-01: payload lleva 'packed' como bytes no vac├¡os
+  ok   - AC-F4-01: name/size presentes en el payload
+
+=== AC-F4-01: load restaura packed sin cach├® ni fichero externo ===
+  ok   - AC-F4-01: el receptor queda empaquetado
+  ok   - AC-F4-01: bytes empaquetados id├®nticos tras el roundtrip
+  ok   - AC-F4-01: size preservado
+  ok   - AC-F4-01: sin referencia a fichero externo (inmune a mover el .blend)
+  ok   - AC-F4-01: colorspace preservado
+
+=== AC-F4-01/05: sin nodo de fichero y Host intacto ===
+  ok   - AC-F4-01: resolve_deps(packed) no declara dependencia (got [])
+  ok   - AC-F4-05: el Host conserva sus datos empaquetados (sin unpack)
+  ok   - AC-F4-05: el Host no ve mutada su ruta
+
+=== AC-F4-02: packed sin filepath original ===
+  ok   - AC-F4-02: viaja inline y sin nodo WindowsPath sin UUID
+
+=== Frontera: imagen externa real sigue como dependencia de fichero ===
+  ok   - Frontera: externa real no lleva 'packed'
+  ok   - Frontera: externa real declara su fichero (got [WindowsPath('C:/Users/israe/AppData/Local/Temp/mu_f4_data_l1vs1eep/ext_real.png')])
+
+=== Frontera: GENERATED sin pack sigue exportando al cach├® (P4-02) ===
+  ok   - Frontera: generated exporta al cach├® como hoy (got [WindowsPath('C:/Users/israe/AppData/Local/Temp/6460677a198b1872/israe/e6840a9ae0d477ef6dfaff3aca3e666213046164acbb7265e6ebc25a8a9b7e25.png')])
+
+=== AC-F4-05: needs_update(packed) no escribe a disco ===
+  ok   - AC-F4-05: packed no genera fichero en el cach├® al evaluar update
+
+=== AC-F4-01: ruta update repack sobre datablock existente ===
+  ok   - AC-F4-01: load sobre existente reemplaza los datos empaquetados
+
+=== DD-43: source preservado (MOVIE real, FILE, GENERATED->FILE) ===
+  ok   - precond: medio de v├¡deo carga como MOVIE
+  ok   - DD-43: dump transporta source MOVIE
+  ok   - DD-43: receptor conserva MOVIE
+  ok   - DD-43: MOVIE aterriza por hash en el sub├írbol propio
+  ok   - DD-43: MOVIE del receptor decodifica (size > 0)
+  ok   - DD-43: GENERATED viaja como fichero y el receptor queda FILE
+  ok   - DD-43: externa FILE conserva FILE
+
+=== AC-F4-08/DD-44: image_user viaja en el nodo de imagen ===
+  ok   - DD-44: dump_node transporta image_user
+  ok   - DD-44: frame_duration roundtrip
+  ok   - DD-44: frame_start roundtrip
+  ok   - DD-44: frame_offset roundtrip
+  ok   - DD-44: use_cyclic roundtrip
+  ok   - DD-44: use_auto_refresh roundtrip
+
+=== AC-F4-11/DEF-08: el ojo local sobrevive al unlink/re-link ===
+  ok   - DEF-08: unlink de prueba ejecutado (uuid ausente del dump)
+  ok   - DEF-08: tras re-link el ojo local sigue oculto
+
+=== AC-F4-11/DEF-08: exclude local sobrevive al re-link de hija ===
+  ok   - DEF-08: tras re-link de la hija el exclude local se preserva
+
+=== AC-F4-11/DEF-08: unhide local entre oleadas no se revierte ===
+  ok   - DEF-08: el unhide local del usuario entre oleadas se respeta
+
+=== DEF-09: BlCollection.load completo (firma del guard exercised) ===
+  ok   - DEF-09: load de coleccion restaura objetos e hijas sin TypeError
+  ok   - DEF-09: el ojo local sobrevive al load completo de coleccion
+
+36/36 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4c_okjjypi1\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f4c_okjjypi1\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f4c_okjjypi1\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+
+=== AC-F4-03: sub├írbol por peer sin pid ===
+  ok   - AC-F4-03: <hash_endpoint>/<username>/ creado (got C:\Users\israe\AppData\Local\Temp\mu_f4c_data_khb2v55a\cachebase\6460677a198b1872\tester)
+  ok   - AC-F4-03: dos niveles bajo la base, sin componente pid
+
+=== AC-F4-03: nombre por hash de contenido ===
+  ok   - AC-F4-03: mismo contenido mismo nombre; distinto contenido distinto
+  ok   - AC-F4-03: sha256 hex de 64 + extensi├│n
+
+=== AC-F4-03: escritura at├│mica + registro propio ===
+  ok   - AC-F4-03: bytes finales exactos
+  ok   - AC-F4-03: sin temporales residuales
+  ok   - AC-F4-03: escritura registrada como propia
+
+=== AC-F4-03/D-43: BlFile destino por hash y load at├│mico ===
+  ok   - AC-F4-03: construct/resolve usan <sha256>.<ext> en el sub├írbol propio
+  ok   - Frontera: payload legacy sin hash cae al nombre dentro del sub├írbol
+  ok   - AC-F4-03: BlFile.load escribe at├│mico y registra lo propio
+
+=== AC-F4-04/INV-3: purga solo de lo propio ante peer hom├│nimo ===
+  ok   - AC-F4-04: lo propio se purga al cierre limpio
+  ok   - AC-F4-04/INV-3: el fichero del peer hom├│nimo sobrevive
+
+=== AC-F4-07 v1.1: borrado manual acotado y sin sesi├│n activa ===
+  ok   - AC-F4-07: wm.session_cache_clear usa purge_manual (sin os.walk global)
+  ok   - AC-F4-07 v1.1: clear manual bloqueado con sesi├│n activa
+
+=== AC-F4-07 v1.1/C-lite: clear manual tras reinicio simulado ===
+  ok   - C-lite: par de proceso muerto purgado (fichero + manifiesto + lock)
+  ok   - C-lite/INV-3: par vivo y su fichero respetados
+  ok   - AC-F4-07 v1.2: no reclamado de otro username/endpoint tambien purgado (base local completa)
+  ok   - AC-F4-07 v1.2/INV-3: manifiesto vivo de otro username respetado
+  ok   - C-lite: fichero legacy no reclamado purgado
+  ok   - C-lite: directorios vac├¡os propios limpiados
+
+=== DD-06/DD-27: abandonados se reportan, nunca se borran ===
+  ok   - DD-06: sub├írbol abandonado listado y NO borrado
+
+=== AC-F4-03: imagen externa apunta al destino por hash ===
+  ok   - AC-F4-03: dump de externa real lleva file_hash
+  ok   - AC-F4-03: load de externa apunta a <sha256>.png del sub├írbol propio
+
+=== AC-F4-03: GENERATED exportado con nombre por hash ===
+  ok   - AC-F4-03: generated queda como <sha256>.png propio (got [WindowsPath('C:/Users/israe/AppData/Local/Temp/mu_f4c_data_khb2v55a/cachebase/6460677a198b1872/tester/e6840a9ae0d477ef6dfaff3aca3e666213046164acbb7265e6ebc25a8a9b7e25.png')])
+
+=== AC-F4-03: ensure_unpacked (font/sound) con nombre por hash ===
+  ok   - AC-F4-03: unpack at├│mico con nombre por hash (got C:\Users\israe\AppData\Local\Temp\mu_f4c_data_khb2v55a\cachebase\6460677a198b1872\tester\e6840a9ae0d477ef6dfaff3aca3e666213046164acbb7265e6ebc25a8a9b7e25.png)
+
+=== AC-F4-04/07: cableado de cierre limpio y de no-purga al conectar ===
+  ok   - AC-F4-04: on_exit y unregister purgan lo propio (cierre limpio)
+  ok   - AC-F4-07: la ruta de conexi├│n/reconexi├│n NO purga
+  ok   - AC-F4-07 v1.2: al desconectar el par manifiesto+lock sobrevive (keep_manifest)
+  ok   - AC-F4-07 v1.2: unregister reintenta los unlink fallidos
+
+=== AC-F4-07 v1.2: el par vive hasta el cierre del proceso ===
+  ok   - AC-F4-07 v1.2: disconnect purga escrituras pero conserva el par
+  ok   - AC-F4-07 v1.2: unregister cierra y borra el par
+
+=== AC-F4-07 v1.2: reintento de unlink fallido ===
+  ok   - AC-F4-07 v1.2: retry_pending_unlinks borra y descarga el pendiente
+
+=== AC-F4-10/DEF-05: clave del endpoint real, no constante ===
+  ok   - AC-F4-10: con sesion viva la clave sigue al remote (dos endpoints, dos claves)
+  ok   - AC-F4-10: sin sesion la clave usa el preset activo
+  ok   - AC-F4-10: fallback documentado sin preset = host_port
+  ok   - AC-F4-10: el stub de prefs con ip/port sigue siendo valido (arneses)
+
+=== AC-F4-07 v1.3/DEF-07: ficheros sueltos de la raiz y dirs vacios ===
+  ok   - AC-F4-07 v1.3: logs sueltos de la raiz (procesos muertos) purgados
+  ok   - AC-F4-07 v1.3: directorio de endpoint vacio limpiado
+  ok   - AC-F4-07 v1.3: log abierto por proceso vivo conservado y reportado (Windows) / unlink permitido (posix)
+
+39/39 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+blender.exe : C:\Users\israe\AppData\Local\Temp\mu_f4r_lzg5q861\multi_user\bl_types\bl_material.py:44:
+SyntaxWarning: invalid escape sequence '\['
+En línea: 4 Carácter: 3
++   & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --b ...
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (C:\Users\israe\...e sequence '\[':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+  NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
+C:\Users\israe\AppData\Local\Temp\mu_f4r_lzg5q861\multi_user\preferences.py:33: SyntaxWarning: invalid escape
+sequence '\.'
+  IP_REGEX = re.compile("^(([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])\.){3}([0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4]
+[0-9]|25[0-5])$")
+C:\Users\israe\AppData\Local\Temp\mu_f4r_lzg5q861\multi_user\preferences.py:34: SyntaxWarning: invalid escape
+sequence '\-'
+  HOSTNAME_REGEX = re.compile("^(([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9\-]*[a-zA-Z0-9])\.)*([A-Za-z0-9]|[A-Za-z0-9][A-Z
+a-z0-9\-]*[A-Za-z0-9])$")
+ERROR:root:Failed to create default cache directory ({e})
+WARNING:root:Live Sync: image 'CleanExternal.png.002' points to a missing file:
+C:\Users\israe\AppData\Local\Temp\mu_f4r_fix_dzxt_kcj\no_existe.png
+
+=== VP-26 sint├®tico limpio: packed + externa real + GENERATED ===
+  ok   - sint├®tico: packed roundtrip con bytes id├®nticos
+  ok   - sint├®tico: Host packed intacto (datos y ruta)
+  ok   - sint├®tico: externa real con file_hash y dep de fichero
+  ok   - sint├®tico: externa aterriza en <sha256>.png del sub├írbol propio
+  ok   - sint├®tico: GENERATED exporta al sub├írbol propio por hash
+  ok   - sint├®tico: ruta perdida no viaja packed ni declara dep (DD-27)
+  ok   - sint├®tico: sin temporales residuales en la base
+
+=== AC-F4-05: repro real OMITIDO (sin ruta .blend) ===
+  info - pasa la ruta tras '--' o MU_REPRO_BLEND para medir el .blend real (usa la copia, nunca el original)
+
+7/7 checks passed
+RESULT: PASS
+Blender 5.2.6 LTS (hash 7ff2de0bb2c1 built 2026-12-15 01:37:47)
+
+Blender quit
+test_fase1b.log: 113/113 checks passed
+test_fase1b.log: RESULT: PASS
+test_fase1c.log: 46/46 checks passed
+test_fase1c.log: RESULT: PASS
+test_fase1d.log: 22/22 checks passed
+test_fase1d.log: RESULT: PASS
+test_fase2.log: 46/46 checks passed
+test_fase2.log: RESULT: PASS
+test_fase3.log: 10/10 checks passed
+test_fase3.log: RESULT: PASS
+test_fase4.log: 36/36 checks passed
+test_fase4.log: RESULT: PASS
+test_fase4_cache.log: 39/39 checks passed
+test_fase4_cache.log: RESULT: PASS
+test_fase4_repro.log: 7/7 checks passed
+test_fase4_repro.log: RESULT: PASS
+test_fase5.log: 356/356 checks passed
+test_fase5.log: RESULT: PASS
+test_live_sync.log: 140/140 checks passed
+test_live_sync.log: RESULT: PASS
+
+
+PS C:\Users\israe\Desktop\add-on-multi-user-v0.8.2>
+```

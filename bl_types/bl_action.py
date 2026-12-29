@@ -395,11 +395,6 @@ def resolve_animation_dependencies(datablock):
         return []
 
 
-# ActionFCurves.new(action_group=...) became
-# ActionChannelbagFCurves.new(group_name=...) in Blender 5.
-_FCURVE_GROUP_KWARG = "action_group" if bpy.app.version < (5, 0, 0) else "group_name"
-
-
 def fcurve_group_kwargs(dumped_fcurve: dict) -> dict:
     """Keyword filing a new curve under the group the dump recorded.
 
@@ -411,7 +406,7 @@ def fcurve_group_kwargs(dumped_fcurve: dict) -> dict:
     group = dumped_fcurve.get("group")
     if not group:
         return {}
-    return {_FCURVE_GROUP_KWARG: group}
+    return {"group_name": group}
 
 
 def apply_fcurve_group(fcurve, groups, group_name):
@@ -433,9 +428,6 @@ def apply_fcurve_group(fcurve, groups, group_name):
 
 def iter_action_fcurves(action):
     """Every F-Curve of an action, whatever slot holds it."""
-    if bpy.app.version < (5, 0, 0):
-        yield from action.fcurves
-        return
     for slot in action.slots:
         channelbag = anim_utils.action_get_channelbag_for_slot(action, slot)
         if channelbag is not None:
@@ -453,31 +445,20 @@ def animated_paths(datablock) -> frozenset:
                 for strip in track.strips if strip.action)
     paths = {driver.data_path for driver in data.drivers}
     for action, slot in used:
-        if bpy.app.version < (5, 0, 0):
-            curves = action.fcurves
-        else:
-            channelbag = slot and anim_utils.action_get_channelbag_for_slot(
-                action, slot)
-            curves = channelbag.fcurves if channelbag else ()
-        paths.update(curve.data_path for curve in curves)
+        channelbag = slot and anim_utils.action_get_channelbag_for_slot(
+            action, slot)
+        if channelbag:
+            paths.update(curve.data_path for curve in channelbag.fcurves)
     return frozenset(paths)
 
 
 def count_action_curves(action):
     """Total number of F-Curves an action currently holds.
 
-    Blender 5 moved curves into a per-slot channelbag and removed
-    ``Action.fcurves``, so counting has to go through the slots there. A slot
-    without a channelbag simply contributes nothing.
+    The curves live in one channelbag per slot. A slot without a channelbag
+    simply contributes nothing.
     """
-    if bpy.app.version >= (5, 0, 0):
-        total = 0
-        for slot in action.slots:
-            channelbag = anim_utils.action_get_channelbag_for_slot(action, slot)
-            if channelbag is not None:
-                total += len(channelbag.fcurves)
-        return total
-    return len(action.fcurves)
+    return sum(1 for _ in iter_action_fcurves(action))
 
 
 def count_action_keyframes(action):
@@ -487,19 +468,8 @@ def count_action_keyframes(action):
     not enough, because a partial payload can rebuild every curve while
     carrying fewer points than the action already had.
     """
-    if bpy.app.version >= (5, 0, 0):
-        total = 0
-        for slot in action.slots:
-            channelbag = anim_utils.action_get_channelbag_for_slot(action, slot)
-            if channelbag is None:
-                continue
-            for fcurve in channelbag.fcurves:
-                total += len(fcurve.keyframe_points)
-        return total
-    total = 0
-    for fcurve in action.fcurves:
-        total += len(fcurve.keyframe_points)
-    return total
+    return sum(len(fcurve.keyframe_points)
+               for fcurve in iter_action_fcurves(action))
 
 
 class BlAction(ReplicatedDatablock):
@@ -524,8 +494,7 @@ class BlAction(ReplicatedDatablock):
         # the action, without logging anything.
         incoming_slots = data.get('slots') or {}
         incoming_curves = sum(
-            len(slot.get('fcurves') or []) for slot in incoming_slots.values()
-        ) + len(data.get('fcurves') or [])
+            len(slot.get('fcurves') or []) for slot in incoming_slots.values())
 
         if incoming_curves == 0:
             local_curves = count_action_curves(datablock)
@@ -563,57 +532,34 @@ class BlAction(ReplicatedDatablock):
             new_slot = bucket.pop() if bucket else datablock.slots.new(
                 slot['target_id_type'], slot['name_display'])
 
-            if bpy.app.version >= (5,0,0):
-                channelbag = anim_utils.action_ensure_channelbag_for_slot(datablock, new_slot)
-                for dumped_fcurve in slot["fcurves"]:
-                    dumped_data_path = dumped_fcurve["data_path"]
-                    dumped_array_index = dumped_fcurve["dumped_array_index"]
+            channelbag = anim_utils.action_ensure_channelbag_for_slot(datablock, new_slot)
+            for dumped_fcurve in slot["fcurves"]:
+                dumped_data_path = dumped_fcurve["data_path"]
+                dumped_array_index = dumped_fcurve["dumped_array_index"]
 
-                    # create fcurve if needed
-                    fcurve = channelbag.fcurves.find(
+                # create fcurve if needed
+                fcurve = channelbag.fcurves.find(
+                    dumped_data_path,
+                    index=dumped_array_index
+                )
+                if fcurve is None:
+                    fcurve = channelbag.fcurves.new(
                         dumped_data_path,
-                        index=dumped_array_index
+                        index=dumped_array_index,
+                        **fcurve_group_kwargs(dumped_fcurve),
                     )
-                    if fcurve is None:
-                        fcurve = channelbag.fcurves.new(
-                            dumped_data_path,
-                            index=dumped_array_index,
-                            **fcurve_group_kwargs(dumped_fcurve),
-                        )
-                    else:
-                        apply_fcurve_group(
-                            fcurve, channelbag.groups,
-                            dumped_fcurve.get("group"))
-                    if not fcurve_holds(dumped_fcurve, fcurve):
-                        load_fcurve(dumped_fcurve, fcurve)
+                else:
+                    apply_fcurve_group(
+                        fcurve, channelbag.groups,
+                        dumped_fcurve.get("group"))
+                if not fcurve_holds(dumped_fcurve, fcurve):
+                    load_fcurve(dumped_fcurve, fcurve)
 
-                drop_stale_curves(channelbag.fcurves, slot["fcurves"])
-            else:
-                for dumped_fcurve in data["fcurves"]:
-                    dumped_data_path = dumped_fcurve["data_path"]
-                    dumped_array_index = dumped_fcurve["dumped_array_index"]
-
-                    # create fcurve if needed
-                    fcurve = datablock.fcurves.find(
-                        dumped_data_path, index=dumped_array_index)
-                    if fcurve is None:
-                        fcurve = datablock.fcurves.new(
-                            dumped_data_path, index=dumped_array_index,
-                            **fcurve_group_kwargs(dumped_fcurve))
-                    else:
-                        apply_fcurve_group(
-                            fcurve, datablock.groups,
-                            dumped_fcurve.get("group"))
-
-                    if not fcurve_holds(dumped_fcurve, fcurve):
-                        load_fcurve(dumped_fcurve, fcurve)
-
-                drop_stale_curves(datablock.fcurves, data["fcurves"])
+            drop_stale_curves(channelbag.fcurves, slot["fcurves"])
 
         # Drop only the slots the incoming data no longer carries. Skipped when
-        # the payload holds no slot information at all - a pre-5.0 dump keeps
-        # its curves at the top level - so such a payload cannot wipe the
-        # action's slots as a side effect.
+        # the payload holds no slot information at all, so such a payload
+        # cannot wipe the action's slots as a side effect.
         if incoming_slots:
             for bucket in available.values():
                 for stale in bucket:
@@ -660,24 +606,19 @@ class BlAction(ReplicatedDatablock):
         dumper.depth = 2
         data['slots'] = dumper.dump(datablock.slots)
         
-        if bpy.app.version >= (5,0,0):
-            for slot in datablock.slots:
-                channelbag = anim_utils.action_get_channelbag_for_slot(datablock, slot)
-                data['slots'][slot.identifier]["fcurves"] = []
-                if channelbag is None:
-                    # A slot without a channelbag holds no curve. Reading
-                    # .fcurves on None raised AttributeError, which escaped the
-                    # timer and disconnected the whole session.
-                    logging.warning(
-                        f"Action '{datablock.name}' slot '{slot.identifier}' "
-                        f"has no channelbag; dumping it empty")
-                    continue
-                for fcurve in channelbag.fcurves:
-                    data['slots'][slot.identifier]["fcurves"].append(dump_fcurve(fcurve, use_numpy=True))
-        else:
-            data["fcurves"] = []
-            for fcurve in datablock.fcurves:
-                data["fcurves"].append(dump_fcurve(fcurve, use_numpy=True))
+        for slot in datablock.slots:
+            channelbag = anim_utils.action_get_channelbag_for_slot(datablock, slot)
+            data['slots'][slot.identifier]["fcurves"] = []
+            if channelbag is None:
+                # A slot without a channelbag holds no curve. Reading
+                # .fcurves on None raised AttributeError, which escaped the
+                # timer and disconnected the whole session.
+                logging.warning(
+                    f"Action '{datablock.name}' slot '{slot.identifier}' "
+                    f"has no channelbag; dumping it empty")
+                continue
+            for fcurve in channelbag.fcurves:
+                data['slots'][slot.identifier]["fcurves"].append(dump_fcurve(fcurve, use_numpy=True))
         return data
 
     @staticmethod

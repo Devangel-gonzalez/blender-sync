@@ -325,8 +325,6 @@ def setup_timer():
     deleyables.append(session_user_sync)
     deleyables.append(session_listen)
     deleyables.append(timers.LiveSyncTimer())
-    if bpy.app.version < (5, 0, 0):
-        deleyables.append(timers.AnnotationUpdates())
 
 
 def get_active_server_preset(context):

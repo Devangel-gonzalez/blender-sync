@@ -126,20 +126,14 @@ def build_action(bpy, obj, name="Action"):
     action = bpy.data.actions.new(name)
     obj.animation_data_create()
     obj.animation_data.action = action
-    if bpy.app.version >= (5, 0, 0):
-        from bpy_extras import anim_utils
-        slot = action.slots.new("OBJECT", obj.name)
-        obj.animation_data.action_slot = slot
-        cb = anim_utils.action_ensure_channelbag_for_slot(action, slot)
-        fc = cb.fcurves.new("location", index=0)
-        fc.keyframe_points.add(2)
-        fc.keyframe_points[0].co = (1, 0)
-        fc.keyframe_points[1].co = (10, 1)
-    else:
-        fc = action.fcurves.new("location", index=0)
-        fc.keyframe_points.add(2)
-        fc.keyframe_points[0].co = (1, 0)
-        fc.keyframe_points[1].co = (10, 1)
+    from bpy_extras import anim_utils
+    slot = action.slots.new("OBJECT", obj.name)
+    obj.animation_data.action_slot = slot
+    cb = anim_utils.action_ensure_channelbag_for_slot(action, slot)
+    fc = cb.fcurves.new("location", index=0)
+    fc.keyframe_points.add(2)
+    fc.keyframe_points[0].co = (1, 0)
+    fc.keyframe_points[1].co = (10, 1)
     return action
 
 

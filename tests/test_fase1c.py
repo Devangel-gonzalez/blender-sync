@@ -84,8 +84,6 @@ def reset_scene(bpy):
 
 def action_fcurves(bpy, action, obj):
     """Independent reader (does not reuse live_sync._fcurve_container)."""
-    if bpy.app.version < (5, 0, 0):
-        return action.fcurves
     from bpy_extras import anim_utils
     slot = obj.animation_data.action_slot
     if slot is None and len(action.slots):
@@ -107,10 +105,9 @@ def build_object(bpy, uuid, with_action=True, assign_slot=True, name="TestObj"):
         action = bpy.data.actions.new("TestAction")
         obj.animation_data_create()
         obj.animation_data.action = action
-        if bpy.app.version >= (5, 0, 0):
-            slot = action.slots.new("OBJECT", obj.name)
-            if assign_slot:
-                obj.animation_data.action_slot = slot
+        slot = action.slots.new("OBJECT", obj.name)
+        if assign_slot:
+            obj.animation_data.action_slot = slot
     return obj
 
 
@@ -314,9 +311,6 @@ def test_client_temp_action(bpy, live_sync):
 
 def test_client_ki09_no_slot(bpy, live_sync):
     section("AC-F1C-06: Action con slots pero action_slot=None -> NO slots[0]")
-    if bpy.app.version < (5, 0, 0):
-        check(True, "AC-F1C-06: n/a en <5.0 (action.fcurves)")
-        return
     obj = build_object(bpy, "uuid-ki09", with_action=True, assign_slot=False)
     original = obj.animation_data.action
     check(obj.animation_data.action_slot is None, "precond: action_slot None")
@@ -350,8 +344,7 @@ def test_client_multi_object(bpy, live_sync):
     obj2.animation_data_create()
     a2 = bpy.data.actions.new("TestAction2")
     obj2.animation_data.action = a2
-    if bpy.app.version >= (5, 0, 0):
-        obj2.animation_data.action_slot = a2.slots.new("OBJECT", obj2.name)
+    obj2.animation_data.action_slot = a2.slots.new("OBJECT", obj2.name)
     ap = live_sync.ClientObjectApplier()
     for u in ("uuid-m1", "uuid-m2"):
         ap.apply(obj_msg("start", u))

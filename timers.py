@@ -243,31 +243,6 @@ class ApplyTimer(Timer):
                                 reloaded_actions)
 
 
-class AnnotationUpdates(Timer):
-    def __init__(self, timeout=1):
-        self._settings = utils.get_preferences()
-
-        super().__init__(timeout)
-
-    def execute(self):
-        if session and session.state == STATE_ACTIVE:
-            ctx = bpy.context
-            annotation_gp = ctx.scene.grease_pencil
-
-            if annotation_gp and not annotation_gp.uuid:
-                ctx.scene.update_tag()
-
-            # if an annotation exist and is tracked
-            if annotation_gp and annotation_gp.uuid:
-                registered_gp = session.repository.graph.get(annotation_gp.uuid)
-                # DD-51: the Host owns the annotation GP (owner defaults to
-                # the Host); publish while annotating, no lock/unlock round-trip.
-                if is_annotating(bpy.context) and live_sync.is_host():
-                    if registered_gp.owner == self._settings.username:
-                        porcelain.commit(session.repository, annotation_gp.uuid)
-                        porcelain.push(session.repository, 'origin', annotation_gp.uuid)
-
-
 class DynamicRightSelectTimer(Timer):
     def __init__(self, timeout=.1):
         super().__init__(timeout)

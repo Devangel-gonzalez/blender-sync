@@ -275,19 +275,6 @@ VIEW_SETTINGS = [
     'black_level'
 ]
 
-def _all_strips(sequence_editor: bpy.types.SequenceEditor):
-    if bpy.app.version < (5, 0, 0):
-        return sequence_editor.sequences_all
-    else:
-        return sequence_editor.strips_all
-
-
-def _strips_collection(sequence_editor: bpy.types.SequenceEditor):
-    if bpy.app.version < (5, 0, 0):
-        return sequence_editor.sequences
-    else:
-        return sequence_editor.strips
-
 
 def dump_sequence(sequence) -> dict:
     """ Dump a sequence to a dict
@@ -335,8 +322,8 @@ def load_sequence(sequence_data: dict,
     strip_channel = sequence_data.get('channel')
     strip_frame_start = sequence_data.get('frame_start')
 
-    strips = _strips_collection(sequence_editor)
-    sequence = _all_strips(sequence_editor).get(strip_name, None)
+    strips = sequence_editor.strips
+    sequence = sequence_editor.strips_all.get(strip_name, None)
 
     if sequence is None:
         if strip_type == "SCENE":
@@ -366,32 +353,21 @@ def load_sequence(sequence_data: dict,
                     sequence.elements.append((images_name[img_idx]))
         else:
             inputs = [
-                _all_strips(sequence_editor).get(
+                sequence_editor.strips_all.get(
                     sequence_data.get(f"input_{i+1}", None)
                 )
                 for i in range(sequence_data["input_count"])
             ]
 
-            if bpy.app.version < (5, 0, 0):
-                effect_inputs = {f"seq{i+1}": inp for i, inp in enumerate(inputs)}
-                sequence = strips.new_effect(
-                    name=strip_name,
-                    type=strip_type,
-                    channel=strip_channel,
-                    frame_start=strip_frame_start,
-                    frame_end=sequence_data["frame_final_end"],
-                    **effect_inputs,
-                )
-            else:
-                effect_inputs = {f"input{i+1}": inp for i, inp in enumerate(inputs)}
-                sequence = strips.new_effect(
-                    name=strip_name,
-                    type=strip_type,
-                    channel=strip_channel,
-                    frame_start=strip_frame_start,
-                    length=sequence_data["frame_final_end"] - strip_frame_start,
-                    **effect_inputs,
-                )
+            effect_inputs = {f"input{i+1}": inp for i, inp in enumerate(inputs)}
+            sequence = strips.new_effect(
+                name=strip_name,
+                type=strip_type,
+                channel=strip_channel,
+                frame_start=strip_frame_start,
+                length=sequence_data["frame_final_end"] - strip_frame_start,
+                **effect_inputs,
+            )
 
     loader = Loader()
 
@@ -436,10 +412,6 @@ class BlScene(ReplicatedDatablock):
         if 'world' in data.keys():
             datablock.world = bpy.data.worlds[data['world']]
 
-        # Annotation
-        gpencil_uid = data.get('grease_pencil')
-        if gpencil_uid:
-            datablock.grease_pencil = resolve_datablock_from_uuid(gpencil_uid, bpy.data.grease_pencils)
         prefs = get_preferences()
         if prefs and prefs.sync_flags.sync_render_settings:
             if 'eevee' in data.keys():
@@ -470,9 +442,9 @@ class BlScene(ReplicatedDatablock):
             vse = datablock.sequence_editor
 
             # Clear removed sequences
-            for seq in list(_all_strips(vse)):
+            for seq in list(vse.strips_all):
                 if seq.name not in sequences:
-                    _strips_collection(vse).remove(seq)
+                    vse.strips.remove(seq)
             # Load existing sequences
             for seq_data in sequences.values():
                 load_sequence(seq_data, vse)
@@ -557,16 +529,13 @@ class BlScene(ReplicatedDatablock):
         vse = datablock.sequence_editor
         if vse:
             dumped_sequences = {}
-            for seq in _all_strips(vse):
+            for seq in vse.strips_all:
                 dumped_sequences[seq.name] = dump_sequence(seq)
             data['sequences'] = dumped_sequences
 
         # Timeline markers
         if datablock.timeline_markers:
             data['timeline_markers'] = [(m.name, m.frame, getattr(m.camera, 'uuid', None)) for m in datablock.timeline_markers]
-
-        if bpy.app.version < (5, 0, 0) and datablock.grease_pencil:
-            data['grease_pencil'] = datablock.grease_pencil.uuid
 
         return data
 
@@ -581,10 +550,7 @@ class BlScene(ReplicatedDatablock):
         if datablock.world:
             deps.append(datablock.world)
 
-        # annotations
-        # TODO: support proper annotation for blender 5.0
-        if bpy.app.version < (5, 0, 0) and datablock.grease_pencil:
-            deps.append(datablock.grease_pencil)
+        # TODO: support annotations (Scene.annotation)
 
         deps.extend(resolve_animation_dependencies(datablock))
 
@@ -592,7 +558,7 @@ class BlScene(ReplicatedDatablock):
         vse = datablock.sequence_editor
 
         if vse:
-            for sequence in _all_strips(vse):
+            for sequence in vse.strips_all:
                 if sequence.type == 'MOVIE' and sequence.filepath:
                     deps.append(Path(bpy.path.abspath(sequence.filepath)))
                 elif sequence.type == 'SOUND' and sequence.sound:

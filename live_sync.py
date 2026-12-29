@@ -821,9 +821,9 @@ def _rotation_data_path(rotation_mode: str) -> str:
     """F-Curve data path suffix holding a bone's rotation channels.
 
     The quaternion property is ``rotation_quaternion``, not ``rotation_quat``:
-    probed identical on Blender 4.5.2 and 5.2.2, where PoseBone has no
-    ``rotation_quat`` attribute at all. Keying the wrong path silently created
-    curves nothing evaluated, which is why quaternion rotation never synced.
+    PoseBone has no ``rotation_quat`` attribute at all. Keying the wrong path
+    silently created curves nothing evaluated, which is why quaternion rotation
+    never synced.
     """
     if rotation_mode == "QUATERNION":
         return "rotation_quaternion"
@@ -900,8 +900,7 @@ def _fcurve_container(action, armature):
     """The F-Curve collection actually backing an armature's Action.
 
     Blender 5.0 moved F-Curves off the Action into per-slot channelbags, so
-    ``action.fcurves`` no longer exists there. Mirrors the version split in
-    bl_types.bl_action so both agree on where curves live.
+    ``action.fcurves`` no longer exists.
 
     D-60 / KI-09: the only usable slot is the one the armature actually has
     assigned (``animation_data.action_slot``). We deliberately do NOT fall
@@ -910,9 +909,6 @@ def _fcurve_container(action, armature):
     there is no governing slot the caller treats the Action as unusable and
     creates a temporary one (D-60).
     """
-    if bpy.app.version < (5, 0, 0):
-        return action.fcurves
-
     from bpy_extras import anim_utils
 
     animation_data = armature.animation_data
@@ -923,18 +919,13 @@ def _fcurve_container(action, armature):
     return anim_utils.action_ensure_channelbag_for_slot(action, slot).fcurves
 
 
-# Blender 5.0 renamed the F-Curve group keyword when curves moved into per-slot
-# channelbags: ActionFCurves.new(action_group=...) became
-# ActionChannelbagFCurves.new(group_name=...).
-_FCURVE_GROUP_KWARG = "action_group" if bpy.app.version < (5, 0, 0) else "group_name"
-
 # D-60: name prefix for the local, never-published temporary Action created
 # when the viewer's armature has no usable (governing) Action/slot.
 TEMP_ACTION_PREFIX = "TL_pose_overlay_"
 
 
 def _new_fcurve(fcurves, data_path: str, index: int, group: str):
-    return fcurves.new(data_path, index=index, **{_FCURVE_GROUP_KWARG: group})
+    return fcurves.new(data_path, index=index, group_name=group)
 
 
 class _BoneEdit:
@@ -1045,8 +1036,6 @@ class ClientPoseApplier:
             return (None if action is None
                     else _fcurve_container(action, edit.armature))
         action, handle = edit.target
-        if bpy.app.version < (5, 0, 0):
-            return action.fcurves
         for slot in action.slots:
             if slot.handle == handle:
                 from bpy_extras import anim_utils
@@ -1072,15 +1061,12 @@ class ClientPoseApplier:
             if animation_data is None:
                 animation_data = armature.animation_data_create()
             original_action = animation_data.action
-            original_slot = getattr(animation_data, "action_slot", None)
+            original_slot = animation_data.action_slot
 
             temp = bpy.data.actions.new(self.TEMP_PREFIX + armature.name)
-            slot = None
-            if bpy.app.version >= (5, 0, 0):
-                slot = temp.slots.new("OBJECT", armature.name)
+            slot = temp.slots.new("OBJECT", armature.name)
             animation_data.action = temp
-            if slot is not None:
-                animation_data.action_slot = slot
+            animation_data.action_slot = slot
 
             record = {
                 "armature": armature,
@@ -1135,8 +1121,7 @@ class ClientPoseApplier:
                 # ("Cannot set slot without an assigned Action"). Only restore
                 # the slot when there is an Action to govern it; clearing the
                 # Action already clears the slot.
-                if (bpy.app.version >= (5, 0, 0)
-                        and record["original_action"] is not None):
+                if record["original_action"] is not None:
                     animation_data.action_slot = record["original_slot"]
         try:
             bpy.data.actions.remove(record["action"])

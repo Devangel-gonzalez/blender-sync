@@ -229,10 +229,9 @@ def test_source_preserved(bpy, tmp, cache_dir):
     ifs = scene.render.image_settings
     real_mp4 = True
     try:
-        # Blender 4.5+/5.2: el vídeo vive bajo media_type='VIDEO'; el enum
-        # IMAGE de file_format ya no ofrece FFMPEG (medido en P4-04).
-        if hasattr(ifs, "media_type"):
-            ifs.media_type = 'VIDEO'
+        # El vídeo vive bajo media_type='VIDEO'; el enum IMAGE de
+        # file_format ya no ofrece FFMPEG (medido en P4-04).
+        ifs.media_type = 'VIDEO'
         ifs.file_format = 'FFMPEG'
         scene.render.ffmpeg.format = 'MPEG4'
         scene.render.ffmpeg.codec = 'H264'

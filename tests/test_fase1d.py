@@ -79,8 +79,6 @@ def reset_scene(bpy):
 
 def action_fcurves(bpy, action, armature):
     """Independent reader (does not reuse live_sync._fcurve_container)."""
-    if bpy.app.version < (5, 0, 0):
-        return action.fcurves
     from bpy_extras import anim_utils
     slot = armature.animation_data.action_slot
     if slot is None and len(action.slots):
@@ -111,10 +109,9 @@ def build_armature(bpy, uuid, with_action=True, assign_slot=True, bones=("Bone",
         action = bpy.data.actions.new("TestAction")
         arm.animation_data_create()
         arm.animation_data.action = action
-        if bpy.app.version >= (5, 0, 0):
-            slot = action.slots.new("OBJECT", arm.name)
-            if assign_slot:
-                arm.animation_data.action_slot = slot
+        slot = action.slots.new("OBJECT", arm.name)
+        if assign_slot:
+            arm.animation_data.action_slot = slot
     return arm
 
 
@@ -156,9 +153,6 @@ def test_no_action_creates_temp(bpy, live_sync):
 
 def test_ki09_no_slot_fallback(bpy, live_sync):
     section("AC-F1D-02: Action con slots pero action_slot=None -> NO slots[0]")
-    if bpy.app.version < (5, 0, 0):
-        check(True, "AC-F1D-02: n/a en <5.0 (action.fcurves)")
-        return
     arm = build_armature(bpy, "uuid-ki09", with_action=True, assign_slot=False)
     original = arm.animation_data.action
     check(arm.animation_data.action_slot is None, "precond: action_slot None")

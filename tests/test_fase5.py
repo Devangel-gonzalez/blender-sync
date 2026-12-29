@@ -1748,9 +1748,7 @@ def curve_switches(bpy, BlAction, BlObject):
     BlAction.load(travel(BlAction.dump(host)), client)
     check(not client_curves(client)["location", 1].mute,
           "dejar de silenciarla tambien llega")
-    # Blender 4.5 has no curves per slot.
-    for curve in (data.get("fcurves")
-                  or data["slots"][host.slots[0].identifier]["fcurves"]):
+    for curve in data["slots"][host.slots[0].identifier]["fcurves"]:
         curve.pop("mute", None)
         curve.pop("extrapolation", None)
     BlAction.load(data, client)

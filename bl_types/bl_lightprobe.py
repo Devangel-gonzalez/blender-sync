@@ -79,15 +79,10 @@ class BlLightprobe(ReplicatedDatablock):
         return []
 
 
-if bpy.app.version < (5, 0, 0):
-    _type = [
-        bpy.types.LightProbe,
-    ]
-else:
-    _type = [
-        bpy.types.LightProbeSphere,
-        bpy.types.LightProbePlane,
-        bpy.types.LightProbeVolume,
-    ]
+_type = [
+    bpy.types.LightProbeSphere,
+    bpy.types.LightProbePlane,
+    bpy.types.LightProbeVolume,
+]
 
 _class = BlLightprobe

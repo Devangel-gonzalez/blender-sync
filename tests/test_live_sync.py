@@ -23,7 +23,7 @@ TCP transport, and the reversible temporary-keyframe overlay on real bpy data.
 
 Run from the addon directory:
 
-    "C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe" ^
+    "C:\\Program Files\\Blender Foundation\\Blender 5.2\\blender.exe" ^
         --background --python tests\\test_live_sync.py
 
 Look for the final `RESULT: PASS` / `RESULT: FAIL` line.
@@ -92,14 +92,11 @@ def reset_scene(bpy):
 
 
 def action_fcurves(bpy, action, armature):
-    """The F-Curve collection for an action, across Blender versions.
+    """The F-Curve collection for an action.
 
     Deliberately independent of live_sync._fcurve_container so the tests read
     the same container the addon writes without reusing its helper.
     """
-    if bpy.app.version < (5, 0, 0):
-        return action.fcurves
-
     from bpy_extras import anim_utils
 
     slot = armature.animation_data.action_slot
@@ -131,11 +128,10 @@ def build_scene(bpy, uuid="test-armature-uuid", with_action=True):
         armature.animation_data_create()
         armature.animation_data.action = action
 
-        if bpy.app.version >= (5, 0, 0):
-            # Assigning .action does not populate .action_slot; without a slot
-            # there is no channelbag and nowhere to key.
-            slot = action.slots.new("OBJECT", armature.name)
-            armature.animation_data.action_slot = slot
+        # Assigning .action does not populate .action_slot; without a slot
+        # there is no channelbag and nowhere to key.
+        slot = action.slots.new("OBJECT", armature.name)
+        armature.animation_data.action_slot = slot
 
         for index in range(3):
             action_fcurves(bpy, action, armature).new(
@@ -1643,14 +1639,10 @@ def test_action_reload_reuses_slots_and_prunes(bpy, multi_user):
         action.slots[0].identifier == identifier_before,
         "the slot was reused rather than recreated (identifier survives)",
     )
-    # Pruning covers the Blender 5 branch only. The 4.x path deliberately keeps
-    # its pre-existing behaviour, since 5.2.2 is the target version and 4.x
-    # support must not complicate it (README2.MD 4.3 and 7.5).
-    if bpy.app.version >= (5, 0, 0):
-        check(
-            fcurves.find('pose.bones["Bone"].scale', index=0) is None,
-            "a curve the dump does not carry is pruned",
-        )
+    check(
+        fcurves.find('pose.bones["Bone"].scale', index=0) is None,
+        "a curve the dump does not carry is pruned",
+    )
     check(
         bl_action.count_action_keyframes(action) == keys_before,
         "the reload preserved the dumped keyframes exactly",

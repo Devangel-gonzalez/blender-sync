@@ -15,7 +15,6 @@
 #
 # ##### END GPL LICENSE BLOCK #####
 
-import bpy
 
 __all__ = [
     'bl_object',
@@ -42,16 +41,8 @@ __all__ = [
     'bl_texture',
     "bl_particle",
     "bl_volume",
+    'bl_gpencil',
 ]  # Order here defines execution order
-
-
-if bpy.app.version >= (5, 0, 0):
-    __all__.append('bl_gpencil')
-else:
-    __all__.extend([
-        'bl_gpencil_legacy',
-        'bl_gpencil3',
-    ])
 
 # from . import *
 import importlib

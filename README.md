@@ -11,7 +11,7 @@
 **Zero-render live playblast. Animate while it plays.**
 
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-[![Blender](https://img.shields.io/badge/Blender-4.5%2B-orange)](https://www.blender.org/)
+[![Blender](https://img.shields.io/badge/Blender-5.2.3%2B-orange)](https://www.blender.org/)
 [![Version](https://img.shields.io/badge/version-1.0.0-brightgreen)](blender_manifest.toml)
 [![Platforms](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-lightgrey)](blender_manifest.toml)
 
@@ -148,7 +148,7 @@ The panel lives in the 3D Viewport sidebar (`N`) under the **Multiuser** tab.
 
 |               |                                             |
 | ------------- | ------------------------------------------- |
-| **Blender**   | 4.5 or newer · tested on 5.2.2              |
+| **Blender**   | 5.2.3 LTS or newer                          |
 | **Platforms** | Windows x64 · macOS x64 and ARM · Linux x64 |
 | **Sessions**  | Same machine, or same local network         |
 
