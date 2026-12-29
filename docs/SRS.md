@@ -5,7 +5,7 @@
 | Campo                                                | Valor                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Documento                                            | SRS-PLAYBLAST-001                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Versión                                              | **2.7** — línea base estable + enmiendas ADR-001 + enmienda D-60 + alcance v2.4 con encaje decidido (v2.5) + precisiones de cierre de la fase 5 (v2.7)                                                                                                                                                                                                                                                                                                                       |
+| Versión                                              | **2.8** — línea base estable + enmiendas ADR-001 + enmienda D-60 + alcance v2.4 con encaje decidido (v2.5) + precisiones de cierre de la fase 5 (v2.7) + Blender mínimo 5.2.3 LTS (v2.8)                                                                                                                                                                                                                                                                                     |
 | Fecha                                                | 28 de diciembre de 2026                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Estado                                               | **Revisado y cerrado por el mantenedor.** 21 decisiones aplicadas y aprobadas, más 5 aclaraciones de su revisión final (changelog 36–40). **v2.1.1: dos correcciones factuales posteriores al cierre (changelog 41–42), sin cambio de requisitos ni de decisiones; el SRS sigue cerrado.** Sustituye íntegramente a la v1. **v2.3: enmienda D-60 aprobada por el mantenedor** (Action temporal de pose cuando no hay Action utilizable); revierte E-09 en el caso sin Action |
 | Enmiendas ADR-001                                    | **v2.2**: Live Sync de `object_transform`, incorporación no destructiva, presencia/playhead no invasivo y criterios SRS AC-15…AC-19                                                                                                                                                                                                                                                                                                                                          |
@@ -66,18 +66,18 @@ Esta separación es deliberada y es la corrección estructural más importante d
 
 Datos del manifiesto (`blender_manifest.toml`), verificados en `main`:
 
-| Campo                            | Valor                                                              |
-| -------------------------------- | ------------------------------------------------------------------ |
-| Nombre                           | **True Level: Playblast**                                          |
-| Identificador de extensión       | `true_level_playblast`                                             |
-| Versión                          | 1.0.0                                                              |
-| Tagline                          | «Zero-render live playblast. Animate while it plays.»              |
-| Mantenedor                       | Soilent                                                            |
-| Repositorio                      | https://github.com/Devangel-gonzalez/blender-sync                  |
-| Licencia                         | GPL-3.0-or-later                                                   |
-| Blender mínimo declarado         | 4.5.0                                                              |
-| Plataforma de referencia probada | Blender **5.2.0 LTS** (actual) · **5.2.2** (probada anteriormente) |
-| Permiso requerido                | Red (Network)                                                      |
+| Campo                            | Valor                                                             |
+| -------------------------------- | ----------------------------------------------------------------- |
+| Nombre                           | **True Level: Playblast**                                         |
+| Identificador de extensión       | `true_level_playblast`                                            |
+| Versión                          | 1.0.0                                                             |
+| Tagline                          | «Zero-render live playblast. Animate while it plays.»             |
+| Mantenedor                       | Soilent                                                           |
+| Repositorio                      | https://github.com/Devangel-gonzalez/blender-sync                 |
+| Licencia                         | GPL-3.0-or-later                                                  |
+| Blender mínimo declarado         | **5.2.3 LTS** (el manifiesto dice 4.5.0 hasta la fase 5b)         |
+| Plataforma de referencia probada | Blender **5.2.6 LTS** (actual) · antes, **5.2.0 LTS** y **5.2.2** |
+| Permiso requerido                | Red (Network)                                                     |
 
 El campo `website` del manifiesto se deja **vacío de forma deliberada**; no es un olvido.
 
@@ -1190,6 +1190,7 @@ Las filas **1–35** corresponden a la v2.0 (16 nov 2026). Las filas **36–40**
 | 47 | §7: restricciones extendidas a `object_transform`; porcelain no es canal de arrastre continuo | ADR-001, D-52/D-56/D-57 |
 | 48 | §3.3, §5.4, §5.6, §7.4, §9.5, §12 y §13.3: **D-60**. Sin Action utilizable, el overlay crea Action temporal + slot + curvas F + keyframe temporal; solo keyframe real del Host por porcelain lo vuelve permanente. Revierte E-09 en el caso sin Action. Solo pose; `object_transform` queda fuera de esta enmienda | D-60 |
 | 49 | §3.9 punto 7, §4.4, §6.1 y §6.6: puestos al día con lo implementado en P5-06 y P5-07. Con algo seleccionado, los cambios de `Object` y `Armature` se publican en reposo, sin la pose ni la transformación; el gate distingue un arrastre en curso de uno terminado. Sin cambio de requisitos | Cierre de la fase 5 |
+| 50 | Ficha del producto: el Blender mínimo pasa de 4.5.0 a **5.2.3 LTS** (D-35, decisión del mantenedor, 28 dic 2026). Se aplica en el código y en el manifiesto en la fase 5b. La plataforma de referencia probada pasa a 5.2.6 LTS, donde se ejecutó VP-28. La fila 41 queda como registro | Mantenedor · D-35 |
 
 #### 13.2 Correcciones factuales aplicadas
 
@@ -1252,4 +1253,4 @@ Se verificaron en el código y se conservan **intactas**, salvo la excepción ex
 
 ---
 
-_Fin del SRS v2.7. Documento aprobado por el mantenedor tras las 21 decisiones de `Decisiones_SRS-v2.md` y las 10 contradicciones resueltas en `Contradicciones_decisiones.md`. El apéndice no normativo de la v1 se ha trasladado a `ROADMAP.md`._
+_Fin del SRS v2.8. Documento aprobado por el mantenedor tras las 21 decisiones de `Decisiones_SRS-v2.md` y las 10 contradicciones resueltas en `Contradicciones_decisiones.md`. El apéndice no normativo de la v1 se ha trasladado a `ROADMAP.md`._
