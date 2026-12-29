@@ -31,8 +31,9 @@ from .bl_action import (
     load_animation_data,
     resolve_animation_dependencies,
 )
-from .bl_datablock import get_datablock_from_uuid, resolve_datablock_from_uuid
-from .bl_material import IGNORED_SOCKETS
+from .bl_datablock import (get_datablock_from_uuid, load_first,
+                           resolve_datablock_from_uuid)
+from .bl_material import IGNORED_SOCKETS, USED_TYPES
 from .dump_anything import (Dumper, Loader, np_dump_collection,
                             np_load_collection)
 from .unchanged import changes, holds, same, stack_holds
@@ -56,36 +57,20 @@ PARENTING = ("parent_uid", "parent_type", "parent_bone")
 # transform is not either.
 _held = {}
 
-SUPPORTED_GEOMETRY_NODE_PARAMETERS = (int, str, float)
-NODE_SOCKET_ID = [
-    "NodeSocketCollection",
-    "NodeSocketObject",
-    "NodeSocketImage",
-    "NodeSocketTexture",
-    "NodeSocketMaterial",
-]
 
-
-def get_node_group_properties_identifiers(node_group):
-    props_ids = []
-    if not node_group:
-        return props_ids
-    for socket in node_group.interface.items_tree:
-        if not hasattr(socket, "socket_type") or socket.socket_type in IGNORED_SOCKETS:
+def node_sockets(modifier):
+    """The sockets that a Geometry Nodes modifier shows, each with what holds
+    its value or the name of its attribute."""
+    if not modifier.node_group:
+        return
+    for item in modifier.node_group.interface.items_tree:
+        if item.item_type != 'SOCKET' or item.socket_type in IGNORED_SOCKETS:
             continue
-
-        # TODO: Clean
-        if socket.socket_type not in NODE_SOCKET_ID:
-            props_ids.append(
-                (f"{socket.identifier}_attribute_name", "NodeSocketString")
-            )
-        if socket.in_out == "OUTPUT":
-            continue
-        props_ids.append((socket.identifier, socket.socket_type))
-        if socket.socket_type not in NODE_SOCKET_ID:
-            props_ids.append((f"{socket.identifier}_use_attribute", "NodeSocketBool"))
-
-    return props_ids
+        side = (modifier.properties.inputs if item.in_out == 'INPUT'
+                else modifier.properties.outputs)
+        socket = getattr(side, item.identifier, None)
+        if socket is not None:
+            yield item, socket
 
 
 def dump_physics(target: bpy.types.Object) -> dict:
@@ -152,40 +137,28 @@ def load_physics(dumped_settings: dict, target: bpy.types.Object):
 
 
 def dump_modifier_geometry_node_props(modifier: bpy.types.Modifier) -> list:
-    """Dump geometry node modifier input properties
+    """Dump the inputs of a Geometry Nodes modifier, and the attributes that its
+    outputs are stored in
 
     :arg modifier: geometry node modifier to dump
     :type modifier: bpy.type.Modifier
     """
-    dumped_props = []
-
-    if not modifier.node_group:
-        logging.warning(
-            f"No geometry node group property found for modifier ({modifier.name})"
-        )
-        return dumped_props
-
-    for prop_id, prop_type in get_node_group_properties_identifiers(
-        modifier.node_group
-    ):
-        try:
-            prop_value = modifier[prop_id]
-        except KeyError as e:
-            logging.warning(
-                f"fail to dump geomety node modifier property : {prop_id} ({e})"
-            )
-        else:
-            dump = None
-            if isinstance(prop_value, bpy.types.ID):
-                dump = prop_value.uuid
-            elif isinstance(prop_value, SUPPORTED_GEOMETRY_NODE_PARAMETERS):
-                dump = prop_value
-            elif hasattr(prop_value, "to_list"):
-                dump = prop_value.to_list()
-
-            dumped_props.append((dump, prop_type))
-
-    return dumped_props
+    dumped = []
+    for item, socket in node_sockets(modifier):
+        data = {'id': item.identifier}
+        for name in ('type', 'attribute_name'):
+            if hasattr(socket, name):
+                data[name] = getattr(socket, name)
+        if hasattr(socket, 'value'):
+            value = socket.value
+            if isinstance(value, bpy.types.ID):
+                data['uuid'] = value.uuid
+            elif value is None or isinstance(value, (bool, int, float, str)):
+                data['value'] = value
+            else:
+                data['value'] = list(value)
+        dumped.append(data)
+    return dumped
 
 
 def load_modifier_geometry_node_props(
@@ -198,32 +171,32 @@ def load_modifier_geometry_node_props(
     :arg target_modifier: target geometry node modifier
     :type target_modifier: bpy.type.Modifier
     """
-
-    for input_index, inpt in enumerate(
-        get_node_group_properties_identifiers(target_modifier.node_group)
-    ):
-        if inpt[0] not in target_modifier:
+    sockets = {item.identifier: socket
+               for item, socket in node_sockets(target_modifier)}
+    for data in dumped_modifier["props"]:
+        socket = sockets.get(data['id'])
+        if socket is None:
+            # The group with this input is yet to come, and then loads it.
             continue
-        dumped_value, dumped_type = dumped_modifier["props"][input_index]
-        if dumped_type in [
-            "NodeSocketInt",
-            "NodeSocketFloat",
-            "NodeSocketString",
-            "NodeSocketBool",
-        ]:
-            target_modifier[inpt[0]] = dumped_value
-        elif dumped_type in ["NodeSocketColor", "NodeSocketVector"]:
-            input_value = target_modifier[inpt[0]]
-            for index in range(len(input_value)):
-                input_value[index] = dumped_value[index]
-        elif dumped_type in [
-            "NodeSocketCollection",
-            "NodeSocketObject",
-            "NodeSocketImage",
-            "NodeSocketTexture",
-            "NodeSocketMaterial",
-        ]:
-            target_modifier[inpt[0]] = get_datablock_from_uuid(dumped_value, None)
+        try:
+            for name in ('type', 'attribute_name'):
+                if name in data and getattr(socket, name) != data[name]:
+                    setattr(socket, name, data[name])
+            if 'uuid' in data:
+                socket.value = get_datablock_from_uuid(data['uuid'], None)
+            elif 'value' in data:
+                socket.value = data['value']
+        except (AttributeError, TypeError, ValueError) as e:
+            logging.warning(
+                f"Modifier '{target_modifier.name}', input {data['id']}: {e}")
+
+
+def load_geometry_nodes_inputs(data: dict, target: bpy.types.Object):
+    """Load only the inputs, after their node groups changed."""
+    for dumped_modifier in data.get("modifiers", []):
+        modifier = target.modifiers.get(dumped_modifier["name"])
+        if modifier and modifier.type == "NODES" and "props" in dumped_modifier:
+            load_modifier_geometry_node_props(dumped_modifier, modifier)
 
 
 def dump_custom_properties(owner) -> dict:
@@ -356,13 +329,10 @@ def find_geometry_nodes_dependencies(
     for mod in modifiers:
         if mod.type == "NODES" and mod.node_group:
             dependencies.append(mod.node_group)
-            for inpt, inpt_type in get_node_group_properties_identifiers(
-                mod.node_group
-            ):
-                inpt_value = mod.get(inpt)
-                # Avoid to handle 'COLLECTION', 'OBJECT' to avoid circular dependencies
-                if inpt_type in ["IMAGE", "TEXTURE", "MATERIAL"] and inpt_value:
-                    dependencies.append(inpt_value)
+            # Avoid to handle 'COLLECTION', 'OBJECT' to avoid circular dependencies
+            dependencies.extend(
+                socket.value for _, socket in node_sockets(mod)
+                if isinstance(getattr(socket, 'value', None), USED_TYPES))
 
     return dependencies
 
@@ -587,6 +557,8 @@ def dump_modifiers(modifiers: bpy.types.bpy_prop_collection) -> dict:
         dumped_modifier = dumper.dump(modifier)
         # hack to dump geometry nodes inputs
         if modifier.type == "NODES":
+            if modifier.node_group:
+                dumped_modifier["node_group_uuid"] = modifier.node_group.uuid
             dumped_modifier["props"] = dump_modifier_geometry_node_props(modifier)
         elif modifier.type == "PARTICLE_SYSTEM":
             dumper.exclude_filter = ["is_edited", "is_editable", "is_global_hair"]
@@ -920,6 +892,12 @@ def load_modifiers(dumped_modifiers: list, modifiers: bpy.types.bpy_prop_collect
                     dumped_modifier["matrix_inverse"])
 
         if loaded_modifier.type == "NODES":
+            group_uuid = dumped_modifier.get("node_group_uuid")
+            if group_uuid:
+                load_first(group_uuid)
+                group = get_datablock_from_uuid(group_uuid, None)
+                if group and loaded_modifier.node_group != group:
+                    loaded_modifier.node_group = group
             load_modifier_geometry_node_props(dumped_modifier, loaded_modifier)
         elif loaded_modifier.type == "PARTICLE_SYSTEM":
             default = loaded_modifier.particle_system.settings

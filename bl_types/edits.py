@@ -33,7 +33,7 @@ from .bl_action import (DRIVER_IGNORE, animated_paths, dump_driver,
 from .bl_armature import dump_rest_bone
 from .bl_object import (CHANNELS, dump_constraints, dump_key_block, dump_modifiers,
                         dump_point_weights, dump_pose_bone, dump_settings,
-                        get_node_group_properties_identifiers, weighted_points)
+                        weighted_points)
 from .unchanged import STAMPS, read_only
 
 # Read in steps of their own. The rest of an object is read at once.
@@ -94,23 +94,22 @@ def _stack_differs(stack, current, last, path, animated) -> bool:
         ignore = read_only(type(item)) | {"active", "is_active"}
         if "props" in a and "props" in b:
             ignore |= {"props"}
-            if _inputs_differ(item, a["props"], b["props"], name, animated):
+            if _inputs_differ(a["props"], b["props"], name, animated):
                 return True
         if _differs(a, b, f"{name}.", animated, ignore):
             return True
     return False
 
 
-def _inputs_differ(modifier, current, last, path, animated) -> bool:
+def _inputs_differ(current, last, path, animated) -> bool:
     """For the inputs of a Geometry Nodes modifier."""
     if current == last:
         return False
-    inputs = [identifier for identifier, _ in
-              get_node_group_properties_identifiers(modifier.node_group)]
-    if not len(current) == len(last) == len(inputs):
+    if [data["id"] for data in current] != [data["id"] for data in last]:
         return True
-    return any(a != b and f'{path}["{identifier}"]' not in animated
-               for identifier, a, b in zip(inputs, current, last))
+    return any(
+        _differs(a, b, f"{path}.properties.inputs.{a['id']}.", animated)
+        for a, b in zip(current, last))
 
 
 def _object_edits(obj, last, live):

@@ -19,26 +19,22 @@
 import bpy
 import logging
 import re
+from functools import lru_cache
 
 from deepdiff import Delta
 
 from .dump_anything import Loader, Dumper
+from .node_sockets import (dump_interface, dump_item_lists, load_interface,
+                           load_item_lists, load_menu_defaults)
 from .unchanged import STAMPS, changes, holds
 from replication.protocol import ReplicatedDatablock
 
-from .bl_datablock import get_datablock_from_uuid, resolve_datablock_from_uuid
+from .bl_datablock import (get_datablock_from_uuid, load_first,
+                           resolve_datablock_from_uuid)
 from .bl_action import (
     dump_animation_data,
     load_animation_data,
     resolve_animation_dependencies,
-)
-from bpy.types import (
-    NodeSocketGeometry,
-    NodeSocketShader,
-    NodeSocketVirtual,
-    NodeSocketCollection,
-    NodeSocketObject,
-    NodeSocketMaterial,
 )
 
 NODE_SOCKET_INDEX = re.compile("\[(\d*)\]")
@@ -49,20 +45,11 @@ IGNORED_SOCKETS = [
     "NodeSocketVirtual",
 ]
 
-IGNORED_SOCKETS_TYPES = (NodeSocketGeometry, NodeSocketShader, NodeSocketVirtual)
-ID_NODE_SOCKETS = (NodeSocketObject, NodeSocketCollection, NodeSocketMaterial)
-SOCKET_ATTRIBUTES = [
-    'name',
-    'socket_type',
-    'item_type',
-    'in_out',
-    'min_value',
-    'max_value',
-    'subtype',
-    'structure_type',
-    'default_closed',
-    'description'
-]
+# What a node can use that is sent by itself. Objects and collections would make
+# circular dependencies.
+USED_TYPES = (bpy.types.Image, bpy.types.Material, bpy.types.NodeTree,
+              bpy.types.Sound, bpy.types.Texture, bpy.types.VectorFont)
+
 
 def load_node(node_data: dict, node_tree: bpy.types.ShaderNodeTree):
     """ Load a node into a node_tree from a dict
@@ -100,51 +87,57 @@ def load_node(node_data: dict, node_tree: bpy.types.ShaderNodeTree):
                 setattr(target_node.image_user, k, v)
 
     if node_tree_uuid:
+        load_first(node_tree_uuid)
         target_node.node_tree = get_datablock_from_uuid(node_tree_uuid, None)
 
-    if target_node.bl_idname == 'GeometryNodeRepeatOutput':
-        target_node.repeat_items.clear()
-        for sock_name, sock_type in node_data['repeat_items'].items():
-            target_node.repeat_items.new(sock_type, sock_name)
+    load_item_lists(target_node, node_data.get('item_lists', {}))
+
+
+def value_sockets(sockets) -> list:
+    return [socket for socket in sockets if hasattr(socket, 'default_value')]
+
+
+def dump_socket_value(socket):
+    value = socket.default_value
+    if isinstance(value, bpy.types.ID):
+        return value.uuid
+    dumper = Dumper()
+    dumper.depth = 2
+    dumper.include_filter = ["default_value"]
+    return dumper.dump(value)
+
+
+def load_socket_values(sockets, values: list, node_name: str):
+    sockets = value_sockets(sockets)
+    if len(sockets) != len(values):
+        # The group of the node may arrive later: this tree is loaded again.
+        logging.info(
+            f"Node {node_name}: {len(values)} values for {len(sockets)} "
+            f"sockets")
+    for socket, value in zip(sockets, values):
+        if socket.bl_rna.properties['default_value'].type == 'POINTER':
+            value = get_datablock_from_uuid(value, None)
+        elif value == '' and socket.type == 'MENU':
+            # Linked to a menu that has no entries.
+            continue
+        try:
+            socket.default_value = value
+        except Exception as e:
+            logging.warning(
+                f"Node {node_name} socket {socket.name} parameter not "
+                f"supported, skipping ({e})")
 
 
 def load_node_io(nodes_data: dict, node_tree: bpy.types.ShaderNodeTree):
     for target_node in node_tree.nodes:
         node_data = nodes_data[target_node.name]
-        inputs_data = node_data.get('inputs')
-        if inputs_data:
-            inputs = [i for i in target_node.inputs if not isinstance(i, IGNORED_SOCKETS_TYPES)]
-            for idx, inpt in enumerate(inputs):
-                if idx < len(inputs_data) and hasattr(inpt, "default_value"):
-                    loaded_input = inputs_data[idx]
-                    try:
-                        if isinstance(inpt, ID_NODE_SOCKETS):
-                            inpt.default_value = get_datablock_from_uuid(loaded_input, None)
-                        else:
-                            inpt.default_value = loaded_input
-                            setattr(inpt, 'default_value', loaded_input)
-                    except Exception as e:
-                        logging.warning(f"Node {target_node.name} input {inpt.name} parameter not supported, skipping ({e})")
-                else:
-                    logging.warning(f"Node {target_node.name} input length mismatch.")
+        if node_data.get('inputs'):
+            load_socket_values(
+                target_node.inputs, node_data['inputs'], target_node.name)
+        if node_data.get('outputs'):
+            load_socket_values(
+                target_node.outputs, node_data['outputs'], target_node.name)
 
-        outputs_data = node_data.get('outputs')
-        if outputs_data:
-            outputs = [o for o in target_node.outputs if not isinstance(o, IGNORED_SOCKETS_TYPES)]
-            for idx, output in enumerate(outputs):
-                if idx < len(outputs_data) and hasattr(output, "default_value"):
-                    loaded_output = outputs_data[idx]
-                    try:
-                        if isinstance(output, ID_NODE_SOCKETS):
-                            output.default_value = get_datablock_from_uuid(loaded_output, None)
-                        else:
-                            output.default_value = loaded_output
-                    except Exception as e:
-                        logging.warning(
-                            f"Node {target_node.name} output {output.name} parameter not supported, skipping ({e})")
-                else:
-                    logging.warning(
-                        f"Node {target_node.name} output length mismatch.")
 
 def dump_node(node: bpy.types.ShaderNode) -> dict:
     """ Dump a single node to a dict
@@ -202,29 +195,11 @@ def dump_node(node: bpy.types.ShaderNode) -> dict:
     dump_io_needed = (node.type not in ['REROUTE', 'OUTPUT_MATERIAL'])
 
     if dump_io_needed:
-        io_dumper = Dumper()
-        io_dumper.depth = 2
-        io_dumper.include_filter = ["default_value"]
-
-        if hasattr(node, 'inputs'):
-            dumped_node['inputs'] = []
-            inputs = [i for i in node.inputs if not isinstance(i, IGNORED_SOCKETS_TYPES)]
-            for idx, inpt in enumerate(inputs):
-                if hasattr(inpt, 'default_value'):
-                    if isinstance(inpt.default_value, bpy.types.ID):
-                        dumped_input = inpt.default_value.uuid
-                    else:
-                        dumped_input = io_dumper.dump(inpt.default_value)
-
-                    dumped_node['inputs'].append(dumped_input)
-
-        if hasattr(node, 'outputs'):
-            dumped_node['outputs'] = []
-            for idx, output in enumerate(node.outputs):
-                if not isinstance(output, IGNORED_SOCKETS_TYPES):
-                    if hasattr(output, 'default_value'):
-                        dumped_node['outputs'].append(
-                            io_dumper.dump(output.default_value))
+        for side in ('inputs', 'outputs'):
+            if hasattr(node, side):
+                dumped_node[side] = [
+                    dump_socket_value(socket)
+                    for socket in value_sockets(getattr(node, side))]
 
     if hasattr(node, 'color_ramp'):
         ramp_dumper = Dumper()
@@ -253,11 +228,12 @@ def dump_node(node: bpy.types.ShaderNode) -> dict:
     if hasattr(node, 'node_tree') and getattr(node, 'node_tree'):
         dumped_node['node_tree_uuid'] = node.node_tree.uuid
 
-    if node.bl_idname == 'GeometryNodeRepeatInput':
+    if getattr(node, 'paired_output', None):
         dumped_node['paired_output'] = node.paired_output.name
 
-    if node.bl_idname == 'GeometryNodeRepeatOutput':
-        dumped_node['repeat_items'] = {item.name: item.socket_type for item in node.repeat_items}
+    lists = dump_item_lists(node)
+    if lists:
+        dumped_node['item_lists'] = lists
     return dumped_node
 
 
@@ -271,8 +247,18 @@ def load_links(links_data, node_tree):
     """
 
     for link in links_data:
-        input_socket = node_tree.nodes[link['to_node']].inputs[int(link['to_socket'])]
-        output_socket = node_tree.nodes[link['from_node']].outputs[int(link['from_socket'])]
+        try:
+            input_socket = node_tree.nodes[link['to_node']].inputs[int(link['to_socket'])]
+            output_socket = node_tree.nodes[link['from_node']].outputs[int(link['from_socket'])]
+        except (IndexError, KeyError):
+            # The group that gives the socket may arrive later, and then this
+            # tree is loaded again.
+            logging.warning(
+                f"Node tree '{node_tree.name}': no link from "
+                f"{link['from_node']}, output {link['from_socket']}, to "
+                f"{link['to_node']}, input {link['to_socket']}: a socket is "
+                f"missing")
+            continue
         node_tree.links.new(input_socket, output_socket)
 
 
@@ -315,8 +301,7 @@ def dump_node_tree(node_tree: bpy.types.ShaderNodeTree) -> dict:
         'type': type(node_tree).__name__
     }
 
-    sockets = [item for item in node_tree.interface.items_tree if item.item_type in ['SOCKET', 'PANEL']]
-    node_tree_data['interface'] = dump_node_tree_sockets(sockets)
+    node_tree_data['interface'] = dump_interface(node_tree)
     dump_active_nodes(node_tree, node_tree_data)
 
     return node_tree_data
@@ -355,71 +340,18 @@ def load_active_nodes(node_tree_data: dict, node_tree: bpy.types.NodeTree):
             node.show_texture = node.name == texture_name
 
 
-def dump_node_tree_sockets(sockets: bpy.types.Collection) -> dict:
-    """ dump sockets of a shader_node_tree
-
-        :arg target_node_tree: target node_tree
-        :type target_node_tree: bpy.types.NodeTree
-        :arg socket_id: socket identifer
-        :type socket_id: str
-        :return: dict
-    """
-    socket_dumper = Dumper()
-    socket_dumper.include_filter = SOCKET_ATTRIBUTES
-    sockets_data = []
-    for socket in sockets:
-        socket_data = socket_dumper.dump(socket)
-        if socket.parent and socket.parent.index != -1:
-            socket_data['parent'] = socket.parent.index 
-        sockets_data.append(
-            socket_data
-        )
-
-    return sockets_data
-
-
-def load_node_tree_sockets(interface: bpy.types.NodeTreeInterface,
-                           sockets_data: dict):
-    """ load sockets of a shader_node_tree
-
-        :arg target_node_tree: target node_tree
-        :type target_node_tree: bpy.types.NodeTree
-        :arg socket_id: socket identifer
-        :type socket_id: str
-        :arg socket_data: dumped socket data
-        :type socket_data: dict
-    """
-    # Remove old sockets
-    interface.clear()
-    socket_loader = Loader()
-
-    # Check for new sockets
-    for socket_data in sockets_data:
-        if socket_data['item_type'] == 'SOCKET':
-            socket = interface.new_socket(
-                socket_data['name'],
-                in_out=socket_data['in_out'],
-                socket_type=socket_data['socket_type']
-            )
-        elif socket_data['item_type'] == 'PANEL':
-            socket = interface.new_panel(
-                socket_data['name'],
-                description=socket_data['description'],
-                default_closed=socket_data['default_closed']
-            )
-        socket_loader.load(socket, socket_data)
-    
-    # for socket_data in sockets_data:
-    #     if 'parent' in socket_data:
-    #         socket_parent_index = socket_data['parent']
-    #         socket_parent = interface.items_tree[socket_parent_index]
-    #         if type(socket_parent) != bpy.types.NodeTreeInterfacePanel:
-    #             continue
-            # interface.move_to_parent(socket, socket_parent)
-
-    # Load parents
-    # sockets = [item for item in interface.items_tree if item.item_type == 'SOCKET']
-    # for socket in sockets:
+def clear_nodes(node_tree: bpy.types.NodeTree):
+    """With a node, Blender removes its animation, also from the Action. The
+    Action is another datablock and is not loaded after this, so it is kept."""
+    data = node_tree.animation_data
+    action = data.action if data else None
+    if action:
+        slot = data.action_slot
+        data.action = None
+    node_tree.nodes.clear()
+    if action:
+        data.action = action
+        data.action_slot = slot
 
 
 def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeTree) -> dict:
@@ -438,19 +370,25 @@ def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeT
     if holds(
             lambda: {**dump_node_tree(target_node_tree),
                      'name': node_tree_data['name']},
-            node_tree_data, ('active_node', 'active_texture', *STAMPS)):
+            node_tree_data,
+            ('active_node', 'active_texture', 'animation_data', *STAMPS)):
         load_active_nodes(node_tree_data, target_node_tree)
         return
 
     # TODO: load only required nodes
-    target_node_tree.nodes.clear()
+    clear_nodes(target_node_tree)
 
     if 'interface' in node_tree_data:
-        load_node_tree_sockets(target_node_tree.interface, node_tree_data['interface'])
+        load_interface(target_node_tree, node_tree_data['interface'])
 
     # Load nodes
-    for node in node_tree_data["nodes"]:
-        load_node(node_tree_data["nodes"][node], target_node_tree)
+    for name, node_data in node_tree_data["nodes"].items():
+        try:
+            load_node(node_data, target_node_tree)
+        except RuntimeError as e:
+            # A type of node that this version of Blender does not have.
+            logging.error(f"Node tree '{target_node_tree.name}': "
+                          f"no node '{name}' ({e})")
 
     for node_id, node_data in node_tree_data["nodes"].items():
         target_node = target_node_tree.nodes.get(node_id, None)
@@ -461,13 +399,13 @@ def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeT
         else:
             target_node.parent = None
 
-    # Load geo node repeat zones
-    zone_input_to_pair = [node_data for node_data in node_tree_data["nodes"].values() if node_data['bl_idname'] == 'GeometryNodeRepeatInput']
-    for node_input_data in zone_input_to_pair:
-        zone_input = target_node_tree.nodes.get(node_input_data['name'])
-        zone_output = target_node_tree.nodes.get(node_input_data['paired_output'])
-
-        zone_input.pair_with_output(zone_output)
+    # Load the zones: repeat, simulation, for each element and closure
+    for name, node_data in node_tree_data["nodes"].items():
+        zone_input = target_node_tree.nodes.get(name)
+        zone_output = target_node_tree.nodes.get(
+            node_data.get('paired_output', ''))
+        if zone_input and zone_output:
+            zone_input.pair_with_output(zone_output)
 
     # TODO: load only required nodes links
     # Load nodes links
@@ -477,29 +415,29 @@ def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeT
 
     load_node_io(node_tree_data["nodes"], target_node_tree)
 
+    if 'interface' in node_tree_data:
+        load_menu_defaults(target_node_tree, node_tree_data['interface'])
+
     load_active_nodes(node_tree_data, target_node_tree)
 
 
+@lru_cache(maxsize=None)
+def used_properties(node_type) -> tuple:
+    """The properties of a type of node that may use something of USED_TYPES."""
+    used = {kind.bl_rna.identifier for kind in USED_TYPES}
+    return tuple(
+        prop.identifier for prop in node_type.bl_rna.properties
+        if prop.type == 'POINTER' and prop.fixed_type.identifier in used)
+
+
 def get_node_tree_dependencies(node_tree: bpy.types.NodeTree) -> list:
-    def has_image(node): return (
-        node.type in ['TEX_IMAGE', 'TEX_ENVIRONMENT'] and node.image)
-
-    def has_node_group(node): return (
-        hasattr(node, 'node_tree') and node.node_tree)
-
-    def has_texture(node):
-        return node.type in ["ATTRIBUTE_SAMPLE_TEXTURE", "TEXTURE"] and node.texture
-
     deps = []
-
     for node in node_tree.nodes:
-        if has_image(node):
-            deps.append(node.image)
-        elif has_node_group(node):
-            deps.append(node.node_tree)
-        elif has_texture(node):
-            deps.append(node.texture)
-
+        values = [getattr(node, name) for name in used_properties(type(node))]
+        values.extend(
+            getattr(socket, 'default_value', None) for socket in node.inputs
+            if socket.type in {'IMAGE', 'MATERIAL', 'TEXTURE', 'FONT', 'SOUND'})
+        deps.extend(value for value in values if isinstance(value, USED_TYPES))
     return deps
 
 

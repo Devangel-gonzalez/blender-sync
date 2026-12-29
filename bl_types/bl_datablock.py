@@ -18,6 +18,9 @@
 from collections.abc import Iterable
 
 import bpy
+from replication import porcelain
+from replication.constants import FETCHED
+from replication.interface import session
 
 
 def get_datablock_from_uuid(uuid, default, ignore=[]):
@@ -46,3 +49,13 @@ def resolve_datablock_from_uuid(uuid, bpy_collection, name=None):
     if name:
         return bpy_collection.get(name)
     return None
+
+
+def load_first(uuid: str):
+    """Load a node group before what uses it: without its sockets there is
+    nothing to link or to give a value to, and the order in which the session
+    loads the datablocks does not promise them."""
+    repository = session.repository
+    node = repository.graph.get(uuid) if repository else None
+    if node is not None and node.state == FETCHED:
+        porcelain.apply(repository, uuid)
