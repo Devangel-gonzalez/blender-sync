@@ -51,11 +51,35 @@ def resolve_datablock_from_uuid(uuid, bpy_collection, name=None):
     return None
 
 
-def load_first(uuid: str):
-    """Load a node group before what uses it: without its sockets there is
-    nothing to link or to give a value to, and the order in which the session
-    loads the datablocks does not promise them."""
+def find_datablock(uuid: str):
+    """The datablock with this uuid, without searching the whole file when the
+    session knows it."""
     repository = session.repository
     node = repository.graph.get(uuid) if repository else None
-    if node is not None and node.state == FETCHED:
+    if node is not None and node.instance is not None:
+        try:
+            if node.instance.uuid == uuid:
+                return node.instance
+        except (AttributeError, ReferenceError):
+            pass
+    return get_datablock_from_uuid(uuid, None)
+
+
+# What load_first is loading now.
+_loading = set()
+
+
+def load_first(uuid: str):
+    """Load a datablock before what cannot be loaded without it, such as a node
+    group, which gives the sockets, or a parent. The order in which the session
+    loads the datablocks does not promise it."""
+    repository = session.repository
+    node = repository.graph.get(uuid) if repository else None
+    # A parent that instances the collection of its child needs it in turn.
+    if node is None or node.state != FETCHED or uuid in _loading:
+        return
+    _loading.add(uuid)
+    try:
         porcelain.apply(repository, uuid)
+    finally:
+        _loading.discard(uuid)

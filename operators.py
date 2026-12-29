@@ -39,6 +39,7 @@ from replication.interface import session
 from replication.repository import Repository
 
 from . import bl_types, cache, live_sync, shared_data, timers, utils
+from .bl_types.bl_action import load_late_drivers
 from .handlers import can_publish, on_scene_update
 from .publication_policy import PublicationPolicy
 from .presence import (SessionStatusWidget, bbox_from_obj,
@@ -204,6 +205,7 @@ def initialize_session():
         logging.info("Applying nodes")
         for node in session.repository.heads:
             porcelain.apply(session.repository, node)
+        load_late_drivers()
 
         # DD-33: a created Object left in no collection is orphaned; drop it so
         # it cannot silently spawn .001 duplicates as a parent.
@@ -797,6 +799,7 @@ class SessionApply(bpy.types.Operator):
                     porcelain.apply(session.repository,
                                     dep,
                                     force=True)
+            load_late_drivers()
         except Exception as e:
             self.report({'ERROR'}, repr(e))
             traceback.print_exc()
@@ -1027,6 +1030,7 @@ class SessionLoadSaveOperator(bpy.types.Operator, ImportHelper):
         # Step 2: Load nodes
         for node in nodes:
             porcelain.apply(repo, node.uuid)
+        load_late_drivers()
 
         if self.draw_users:
             f = gzip.open(self.filepath, "rb")

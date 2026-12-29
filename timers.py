@@ -26,6 +26,7 @@ from replication.interface import session
 from replication import porcelain
 
 from . import utils
+from .bl_types.bl_action import load_late_drivers
 from .presence import (UserFrustumWidget, UserNameWidget, UserModeWidget, UserSelectionWidget,
                        generate_user_camera, get_view_matrix, refresh_3d_view,
                        refresh_sidebar_view, presence_viewer)
@@ -182,6 +183,7 @@ class ApplyTimer(Timer):
 
     def execute(self):
         if session and session.state == STATE_ACTIVE:
+            applied = False
             for node in session.repository.graph.keys():
                 node_ref = session.repository.graph.get(node)
 
@@ -196,6 +198,7 @@ class ApplyTimer(Timer):
                         # reloading identical data.
                         node_ref.state = UP
                         continue
+                    applied = True
                     reloaded_actions = self._received_actions(node)
                     try:
                         shared_data.session.applied_updates.append(node)
@@ -241,6 +244,8 @@ class ApplyTimer(Timer):
                             live_sync.invalidate_overlays(
                                 f"Action reloaded by the apply of {node}",
                                 reloaded_actions)
+            if applied:
+                load_late_drivers()
 
 
 class DynamicRightSelectTimer(Timer):

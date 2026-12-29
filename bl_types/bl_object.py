@@ -51,7 +51,7 @@ SHAPEKEY_BLOCK_ATTR = [
 CHANNELS = frozenset((
     "location", "scale", "rotation_quaternion", "rotation_axis_angle",
     "rotation_euler"))
-PARENTING = ("parent_uid", "parent_type", "parent_bone")
+PARENTING = ("parent_uid", "parent_type", "parent_bone", "parent_vertices")
 
 # uuids of the objects whose pose is not to be committed -> whether their
 # transform is not either.
@@ -494,6 +494,14 @@ def load_shape_key_values(dumped_key_blocks: list, target_key: bpy.types.Key):
             Loader().load(key_block, changed)
 
 
+def _key_readers(key: bpy.types.Key) -> list:
+    """What makes the drivers of other datablocks read these shape keys."""
+    if key is None:
+        return []
+    return [target for owner, target in _driver_targets()
+            if owner != key and target.id == key]
+
+
 def load_shape_keys(dumped_shape_keys: dict, target_object: bpy.types.Object):
     """Load the target shape_keys datablock to a dict using numpy
 
@@ -510,6 +518,7 @@ def load_shape_keys(dumped_shape_keys: dict, target_object: bpy.types.Object):
 
     loader = Loader()
     # Remove existing ones
+    readers = _key_readers(target_object.data.shape_keys)
     target_object.shape_key_clear()
 
     # Create keys and load vertices coords
@@ -533,6 +542,9 @@ def load_shape_keys(dumped_shape_keys: dict, target_object: bpy.types.Object):
         relative_key = target_object.data.shape_keys.key_blocks[relative_key_name]
 
         target_keyblock.relative_key = relative_key
+
+    for target in readers:
+        target.id = target_object.data.shape_keys
 
     # Shape keys animation data
     anim_data = dumped_shape_keys.get("animation_data")
@@ -695,6 +707,16 @@ def _animated_ids():
                 yield node_tree
 
 
+def _driver_targets():
+    """Yield what every driver reads, with the datablock that has the driver."""
+    for item in _animated_ids():
+        anim_data = getattr(item, "animation_data", None)
+        for driver in anim_data.drivers if anim_data else ():
+            for variable in driver.driver.variables:
+                for target in variable.targets:
+                    yield item, target
+
+
 def _constraint_path_holders(datablock: bpy.types.Object):
     """Yield whatever stores a path to a constraint of the object.
 
@@ -710,15 +732,9 @@ def _constraint_path_holders(datablock: bpy.types.Object):
     for action in actions - {None}:
         yield from iter_action_fcurves(action)
 
-    for item in _animated_ids():
-        anim_data = getattr(item, "animation_data", None)
-        if item == datablock or not anim_data:
-            continue
-        for driver in anim_data.drivers:
-            for variable in driver.driver.variables:
-                for target in variable.targets:
-                    if target.id == datablock:
-                        yield target
+    for owner, target in _driver_targets():
+        if owner != datablock and target.id == datablock:
+            yield target
 
 
 @contextmanager
@@ -1046,6 +1062,8 @@ def dump_settings(datablock: bpy.types.Object) -> dict:
     # PARENTING
     if datablock.parent:
         data["parent_uid"] = (datablock.parent.uuid, datablock.parent.name)
+        if datablock.parent_type in {"VERTEX", "VERTEX_3"}:
+            data["parent_vertices"] = list(datablock.parent_vertices)
 
     gp_modifiers = getattr(datablock, "grease_pencil_modifiers", None)
 
@@ -1198,25 +1216,11 @@ class BlObject(ReplicatedDatablock):
         # makes it try (and fail) to call .values() on a list.
         loader.exclude_filter = ["modifiers", "constraints"]
 
-        # Load transformation data
-        name_before = datablock.name
-        loader.load(datablock, data)
-        if datablock.name != name_before:
-            # A rename by the snapshot apply is what invalidates every
-            # name-based reference on this peer, so record it at the moment it
-            # happens instead of inferring it later from a wrong parent.
-            logging.info(
-                f"Live Sync: apply renamed '{name_before}' to "
-                f"'{datablock.name}' (dump name {data.get('name')!r}, "
-                f"uuid {getattr(datablock, 'uuid', None)!r})")
-
-        #  Object display fields
-        if "display" in data:
-            loader.load(datablock.display, data["display"])
-
-        #  Parenting
+        # Parenting. Goes before parent_type and parent_bone, which Blender
+        # resets with the parent.
         parent_id = data.get("parent_uid")
         if parent_id:
+            load_first(parent_id[0])
             # Resolve by uuid first and only then by name, so the log can say
             # which one answered. A name is not stable across peers: applying
             # the snapshot renames datablocks, so the name fallback can pick a
@@ -1245,6 +1249,22 @@ class BlObject(ReplicatedDatablock):
                     datablock.parent = parent
         elif datablock.parent:
             datablock.parent = None
+
+        # Load transformation data
+        name_before = datablock.name
+        loader.load(datablock, data)
+        if datablock.name != name_before:
+            # A rename by the snapshot apply is what invalidates every
+            # name-based reference on this peer, so record it at the moment it
+            # happens instead of inferring it later from a wrong parent.
+            logging.info(
+                f"Live Sync: apply renamed '{name_before}' to "
+                f"'{datablock.name}' (dump name {data.get('name')!r}, "
+                f"uuid {getattr(datablock, 'uuid', None)!r})")
+
+        #  Object display fields
+        if "display" in data:
+            loader.load(datablock.display, data["display"])
 
         # Pose
         if "pose" in data:

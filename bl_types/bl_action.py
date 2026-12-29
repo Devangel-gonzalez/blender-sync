@@ -25,7 +25,7 @@ from deepdiff import Delta
 from replication.protocol import ReplicatedDatablock
 
 from .. import utils
-from .bl_datablock import resolve_datablock_from_uuid
+from .bl_datablock import find_datablock, resolve_datablock_from_uuid
 from .dump_anything import (Dumper, Loader, np_dump_collection,
                             np_load_collection, remove_items_from_dict)
 from .unchanged import changes, holds, same
@@ -54,6 +54,13 @@ CURVE_IGNORE = ('name', 'group')
 CURVE_SETTINGS = ('auto_smoothing', 'extrapolation', 'mute')
 DRIVER_IGNORE = ('name', 'is_fallback_used')
 
+# Where what a driver reads may hang from, when it has no uuid of its own.
+TREE_OWNERS = ("materials", "worlds", "lights", "textures", "linestyles")
+
+# Drivers that could not be loaded yet: session_uid of the datablock to the
+# datablock, its drivers by path and index, and which are already in the log.
+_late_drivers = {}
+
 
 def has_action(datablock):
     """ Check if the datablock datablock has actions
@@ -76,8 +83,48 @@ def dump_driver(driver):
     dumper.depth = 6
     data = dumper.dump(driver)
     data['modifiers'] = dump_fcurve_modifiers(driver)
+    for variable in driver.driver.variables:
+        targets = data['driver']['variables'][variable.name]['targets']
+        for index, target in enumerate(variable.targets):
+            owner, part = _target_owner(target.id)
+            uuid = getattr(owner, 'uuid', None)
+            if uuid:
+                # Its name may be another one on the Client.
+                del targets[index]['id']
+                targets[index]['id_uuid'] = uuid
+                targets[index]['id_part'] = part
 
     return data
+
+
+def _target_owner(datablock) -> tuple:
+    """The datablock itself, or for one without uuid, the one that has it and in
+    which property."""
+    if isinstance(datablock, bpy.types.Key):
+        return datablock.user, 'shape_keys'
+    if (isinstance(datablock, bpy.types.NodeTree)
+            and datablock.is_embedded_data):
+        for name in TREE_OWNERS:
+            for owner in getattr(bpy.data, name):
+                if owner.node_tree == datablock:
+                    return owner, 'node_tree'
+    return datablock, None
+
+
+def _find_target(data: dict):
+    """What a driver reads. None if it is yet to come."""
+    if 'id_uuid' in data:
+        owner = find_datablock(data['id_uuid'])
+        return getattr(owner, data['id_part'], None) if data['id_part'] else owner
+    return utils.resolve_from_id(data['id'], data['id_type'])
+
+
+def _is_readable(datablock, data_path: str) -> bool:
+    try:
+        datablock.path_resolve(data_path)
+    except ValueError:
+        return False
+    return True
 
 
 def dump_fcurve_modifiers(fcurve) -> list:
@@ -122,7 +169,26 @@ def load_fcurve_modifiers(modifiers_data: list, fcurve):
             modifier.frame_end = data['frame_end']
 
 
-def load_driver(target_datablock, src_driver):
+def load_driver(target_datablock, src_driver) -> bool:
+    """Create a driver. False, and nothing is created, if something that it
+    reads is yet to come."""
+    # Blender accepts a driver for a property that does not exist, and never
+    # tries it again.
+    target_datablock.path_resolve(src_driver['data_path'])
+
+    found = {}
+    for name, variable in src_driver['driver']['variables'].items():
+        for index, target in variable['targets'].items():
+            if target.get('id_uuid') or target.get('id'):
+                used = found[name, index] = _find_target(target)
+                # Blender stops trying a driver, for good, the first time that
+                # it cannot read something.
+                if used is None or (
+                        variable['type'] == 'SINGLE_PROP'
+                        and src_driver['driver'].get('is_valid')
+                        and not _is_readable(used, target['data_path'])):
+                    return False
+
     loader = Loader()
     drivers = target_datablock.animation_data.drivers
     src_driver_data = src_driver['driver']
@@ -142,10 +208,13 @@ def load_driver(target_datablock, src_driver):
 
         for src_target in src_var_data['targets']:
             src_target_data = src_var_data['targets'][src_target]
-            src_id = src_target_data.get('id')
-            if src_id:
-                new_var.targets[src_target].id = utils.resolve_from_id(src_target_data['id'], src_target_data['id_type'])
-            loader.load(new_var.targets[src_target],  src_target_data)
+            new_target = new_var.targets[src_target]
+            if (src_variable, src_target) in found:
+                if new_var.type == 'SINGLE_PROP':
+                    # The other types only read objects.
+                    new_target.id_type = src_target_data['id_type']
+                new_target.id = found[src_variable, src_target]
+            loader.load(new_target, src_target_data)
 
     modifiers_data = src_driver.get('modifiers', [])
     if isinstance(modifiers_data, dict):
@@ -163,6 +232,7 @@ def load_driver(target_datablock, src_driver):
     for index, src_point in enumerate(src_driver['keyframe_points']):
         new_point = new_fcurve[index]
         loader.load(new_point, src_driver['keyframe_points'][src_point])
+    return True
 
 
 def dump_fcurve(fcurve: bpy.types.FCurve, use_numpy: bool = True) -> dict:
@@ -332,12 +402,50 @@ def load_drivers(drivers_data, datablock):
         else:
             drivers.remove(driver)
 
-    for key, data in incoming.items():
-        if key not in kept:
-            load_driver(datablock, data)
+    late = {key: data for key, data in incoming.items()
+            if key not in kept and _why_not_loaded(datablock, data)}
+    if late:
+        _late_drivers[datablock.session_uid] = datablock, late, set()
+
+
+def _why_not_loaded(datablock, data) -> str:
+    """Try to load a driver. Empty if it could be loaded."""
+    try:
+        if load_driver(datablock, data):
+            return ""
+        return "what it reads has not arrived"
+    except (AttributeError, KeyError, RuntimeError, TypeError, ValueError) as e:
+        # It drives something that is yet to come, such as the input of a node
+        # group.
+        drivers = datablock.animation_data.drivers
+        driver = drivers.find(data['data_path'], index=data['array_index'])
+        if driver:
+            drivers.remove(driver)
+        return repr(e)
+
+
+def load_late_drivers():
+    """Load the drivers that were waiting for something else to be loaded. Called
+    after loading what the session brought."""
+    for uid, (datablock, late, told) in list(_late_drivers.items()):
+        try:
+            for key, data in list(late.items()):
+                reason = _why_not_loaded(datablock, data)
+                if not reason:
+                    del late[key]
+                elif key not in told:
+                    told.add(key)
+                    logging.warning(
+                        f"Driver of '{datablock.name}', {key[0]}[{key[1]}], "
+                        f"not loaded: {reason}")
+        except ReferenceError:
+            late.clear()
+        if not late:
+            del _late_drivers[uid]
 
 
 def load_animation_data(animation_data, datablock):
+    _late_drivers.pop(datablock.session_uid, None)
     # Load animation data
     if animation_data:
         if datablock.animation_data is None:

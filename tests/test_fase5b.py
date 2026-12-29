@@ -27,6 +27,9 @@ P5b-02 (M-12, M-20, M-30, M-31): the inputs of Geometry Nodes, also animated and
 also in groups made before Blender 4.0; groups inside other groups; the edits of
 a group that is in use; and the nodes with a list of items.
 
+P5b-03 (M-21, M-32): the objects parented to a bone or to vertices; and the
+drivers that read something that is not an object.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -78,13 +81,14 @@ def bootstrap():
 
 def purge(bpy):
     for name in ("objects", "meshes", "materials", "node_groups", "actions",
-                 "images", "collections", "lights", "cameras"):
+                 "images", "collections", "lights", "cameras", "armatures",
+                 "lattices"):
         collection = getattr(bpy.data, name)
         for datablock in list(collection):
             collection.remove(datablock)
 
 
-ORDERS = ("", ", al reves", ", de uno en uno")
+ORDERS = ("", ", al reves", ", de uno en uno", ", de uno en uno, al reves")
 
 
 class Host:
@@ -147,10 +151,22 @@ class Client:
         for uuid in list(graph):
             if not graph.get_parents(uuid):
                 self.apply(uuid)
-        self.link_objects()
+        self.settle()
 
-    def link_objects(self):
+    def settle(self):
+        """What the session does after loading what arrived."""
+        from multi_user.bl_types.bl_action import load_late_drivers
+        load_late_drivers()
+
+    def link_roots(self):
+        """What the scene would do, which is not sent here."""
         import bpy
+        scene = bpy.context.scene.collection
+        inside = {child for collection in bpy.data.collections
+                  for child in collection.children}
+        for collection in set(bpy.data.collections) - inside:
+            if collection.name not in scene.children:
+                scene.children.link(collection)
         for obj in bpy.data.objects:
             if not obj.users_collection:
                 bpy.context.scene.collection.objects.link(obj)
@@ -177,12 +193,14 @@ class Client:
     def update(self, sent, order):
         """What the Host sends for one edit comes in any order, and in one go or
         not. Only what is new goes before what uses it."""
+        import bpy
         from replication import adoption
         from replication.constants import FETCHED
         news = [uuid for uuid in sent if self.last.get(uuid) != sent[uuid]]
-        if order != ORDERS[0]:
+        one_by_one = order in ORDERS[2:]
+        if order in ORDERS[1::2]:
             news.reverse()
-        if order == ORDERS[2]:
+        if one_by_one:
             first = [uuid for uuid in adoption.topological_order(
                 news, lambda uuid: [
                     other for other in sent[uuid][1] if other in news])
@@ -191,11 +209,24 @@ class Client:
         else:
             self.fetch(sent)
         for uuid in news:
-            if order == ORDERS[2]:
+            if one_by_one:
                 self.fetch({uuid: sent[uuid]})
             if self.repository.graph.get(uuid).state == FETCHED:
+                try:
+                    self.apply(uuid)
+                except Exception:
+                    # The session tries it again, once more has arrived.
+                    if not one_by_one:
+                        raise
+            if one_by_one:
+                self.settle()
+                # Between one arrival and the next, Blender evaluates.
+                self.link_roots()
+                bpy.context.view_layer.update()
+        for uuid in news:
+            if self.repository.graph.get(uuid).state == FETCHED:
                 self.apply(uuid)
-        self.link_objects()
+        self.settle()
 
 
 def journey(bpy, label, build, edits, describe):
@@ -223,6 +254,7 @@ def journey(bpy, label, build, edits, describe):
                     client = Client(data)
                 else:
                     client.update(data, order)
+                client.link_roots()
                 bpy.context.view_layer.update()
                 got = describe()
             except Exception:
@@ -522,6 +554,7 @@ def modifier_values(bpy):
         group = geometry_group(bpy)
         far, *others = geometry_scene(bpy, group)
         outer = bpy.data.collections.new("fuera")
+        bpy.context.scene.collection.children.link(outer)
         spread(outer, cube(bpy, "cerca"), far, group)
         return [outer, *others]
 
@@ -1010,6 +1043,387 @@ def animated_groups(bpy):
         describe)
 
 
+# --------------------------------------------------------------------------- #
+# P5b-03
+# --------------------------------------------------------------------------- #
+
+def rig(bpy, name, data):
+    """An armature with two bones, out of any collection."""
+    scene = bpy.context.scene.collection
+    obj = bpy.data.objects.new(name, bpy.data.armatures.new(data))
+    scene.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.mode_set(mode='EDIT')
+    for number, bone_name in enumerate(("hueso", "otro hueso")):
+        bone = obj.data.edit_bones.new(bone_name)
+        bone.head, bone.tail = (number, 0, 1), (number, 1, 2)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    return obj
+
+
+def describe_places(bpy) -> dict:
+    bpy.context.view_layer.update()
+    return {
+        obj.name: (
+            obj.parent and obj.parent.name, obj.parent_type,
+            obj.parent_bone if obj.parent_type == 'BONE' else None,
+            list(obj.parent_vertices) if "VERTEX" in obj.parent_type else None,
+            [plain(list(row)) for row in obj.matrix_world])
+        for obj in bpy.data.objects}
+
+
+def set_parent(obj, parent, kind, **settings):
+    obj.parent = parent
+    obj.parent_type = kind
+    for name, value in settings.items():
+        setattr(obj, name, value)
+    return obj
+
+
+def parents(bpy):
+    """AC-F5B-09: everything an object can be parented to."""
+    section("P5b-03: emparentar")
+    objects = bpy.data.objects
+
+    def build():
+        armature = rig(bpy, "rig", "rig")
+        bone = armature.pose.bones["hueso"]
+        bone.rotation_mode = 'XYZ'
+        bone.rotation_euler = (0.7, 0.2, 0)
+        mesh = cube(bpy, "malla")
+        mesh.location, mesh.rotation_euler = (3, 0, 0), (0.3, 0.2, 0.1)
+        lattice = objects.new("lattice", bpy.data.lattices.new("lattice"))
+        bpy.context.scene.collection.objects.link(lattice)
+        children = [
+            set_parent(cube(bpy, "de hueso"), armature, 'BONE',
+                       parent_bone="hueso"),
+            set_parent(cube(bpy, "de vertice"), mesh, 'VERTEX',
+                       parent_vertices=(5, 0, 0)),
+            set_parent(cube(bpy, "de tres"), mesh, 'VERTEX_3',
+                       parent_vertices=(1, 2, 6)),
+            set_parent(cube(bpy, "de objeto"), mesh, 'OBJECT'),
+            set_parent(cube(bpy, "de lattice"), lattice, 'LATTICE'),
+            set_parent(cube(bpy, "de rig"), armature, 'ARMATURE')]
+        for child in children:
+            child.location = (0.1, 0.2, 0.3)
+        bpy.context.view_layer.update()
+        objects["de objeto"].matrix_parent_inverse = (
+            mesh.matrix_world.inverted())
+        return children
+
+    def new_parent():
+        other = rig(bpy, "rig nuevo", "rig nuevo")
+        set_parent(objects["de vertice"], other, 'BONE',
+                   parent_bone="otro hueso")
+        set_parent(objects["de hueso"], cube(bpy, "malla nueva"), 'VERTEX',
+                   parent_vertices=(3, 0, 0))
+
+    journey(
+        bpy, "padres", build,
+        [("de objeto a hueso",
+          lambda: set_parent(objects["de objeto"], objects["rig"], 'BONE',
+                             parent_bone="hueso") and None),
+         ("otros vertices",
+          lambda: set_parent(objects["de tres"], objects["malla"], 'VERTEX_3',
+                             parent_vertices=(7, 3, 0)) and None),
+         ("otro hueso",
+          lambda: setattr(objects["de hueso"], "parent_bone", "otro hueso")),
+         ("padres nuevos", new_parent),
+         ("de hueso a objeto",
+          lambda: setattr(objects["de objeto"], "parent_type", 'OBJECT')),
+         ("quitar el padre",
+          lambda: setattr(objects["de hueso"], "parent", None))],
+        lambda: describe_places(bpy))
+
+
+def parent_order(bpy):
+    """The Client may be given a child before its parent."""
+    from multi_user.bl_types.bl_object import (PARENTING, keeping_pose,
+                                               without_held)
+    objects = bpy.data.objects
+
+    def collection(name, *held):
+        found = bpy.data.collections.new(name)
+        for item in held:
+            if isinstance(item, bpy.types.Collection):
+                found.children.link(item)
+            else:
+                bpy.context.scene.collection.objects.unlink(item)
+                found.objects.link(item)
+        return found
+
+    def pair(name):
+        parent, child = rig(bpy, f"padre {name}", name), cube(bpy, name)
+        set_parent(child, parent, 'BONE', parent_bone="hueso")
+        # The parent is nearer to the root than the child.
+        outer = collection(f"{name} 1", parent, collection(
+            f"{name} 2", collection(f"{name} 3", child)))
+        bpy.context.scene.collection.children.link(outer)
+        return outer
+
+    roots = []
+
+    def build():
+        roots[:] = [pair("primero")]
+        return roots
+
+    def more():
+        roots.append(pair("segundo"))
+        return roots
+
+    def circle():
+        # Each one is loaded before the other.
+        parent = objects["padre instancia"]
+        parent.instance_type = 'COLLECTION'
+        parent.instance_collection = bpy.data.collections["primero 3"]
+        set_parent(objects["primero"], parent, 'OBJECT').location.x = 5
+
+    def empty():
+        obj = objects.new("padre instancia", None)
+        bpy.data.collections["primero 1"].objects.link(obj)
+
+    journey(bpy, "orden", build,
+            [("padre e hijo nuevos", more), ("un empty", empty),
+             ("el padre instancia la coleccion del hijo", circle)],
+            lambda: describe_places(bpy))
+
+    before = {"uuid": "x", "parent_vertices": [1, 0, 0],
+              "transforms": {"matrix_basis": 1, "matrix_local": 1}}
+    after = dict(before, parent_vertices=[2, 0, 0],
+                 transforms={"matrix_basis": 2, "matrix_local": 2})
+    with keeping_pose("x", True):
+        check("parent_vertices" in PARENTING
+              and without_held(before, after)["transforms"]["matrix_basis"]
+              == 2, "otro vertice se envia con el transform que lleva debajo")
+
+
+def reader(bpy, name, kind, datablock, path, owner=None, prop="location"):
+    """A cube, or `owner`, with a driver that reads the datablock."""
+    owner = owner or cube(bpy, name)
+    curve = (owner.driver_add(prop, 0) if prop == "location"
+             else owner.driver_add(prop))
+    variable = curve.driver.variables.new()
+    variable.name = "a"
+    variable.targets[0].id_type = kind
+    variable.targets[0].id = datablock
+    variable.targets[0].data_path = path
+    curve.driver.expression = "a + 1"
+    return owner
+
+
+def readable(bpy, name) -> tuple:
+    """Of each kind that is read: the datablock and one of its properties."""
+    obj = cube(bpy, f"fuente {name}")
+    obj.shape_key_add(name="Basis")
+    obj.shape_key_add(name="clave").value = 0.5
+    material = bpy.data.materials.new(f"material {name}")
+    material.use_nodes = True
+    material.roughness = 0.3
+    value = material.node_tree.nodes.new("ShaderNodeValue")
+    value.name = "Valor"
+    value.outputs[0].default_value = 4
+    obj.data.materials.append(material)
+    armature = rig(bpy, f"rig {name}", f"rig {name}")
+    return armature, (
+        ('OBJECT', obj, "scale.x"),
+        ('SCENE', bpy.context.scene, "frame_current"),
+        ('KEY', obj.data.shape_keys, 'key_blocks["clave"].value'),
+        ('MATERIAL', material, "roughness"),
+        ('NODETREE', material.node_tree,
+         'nodes["Valor"].outputs[0].default_value'),
+        ('ARMATURE', armature.data, 'bones["hueso"].tail_radius'),
+        ('MESH', obj.data, "vertices[7].co[2]"))
+
+
+def describe_drivers(bpy) -> dict:
+    # What the Host saw is loaded too, and would hide a driver that does nothing.
+    for obj in bpy.data.objects:
+        if obj.animation_data and obj.animation_data.drivers:
+            obj.location.x = 99
+            obj.update_tag()
+    graph = bpy.context.evaluated_depsgraph_get()
+    found = {}
+    for obj in bpy.data.objects:
+        found[obj.name] = plain(obj.evaluated_get(graph).matrix_world[0])
+        keys = getattr(obj.data, "shape_keys", None)
+        if keys:
+            found[f"{obj.name}, claves"] = [
+                (key.name, plain(key.value)) for key in keys.key_blocks]
+        for owner in filter(None, (obj, keys)):
+            for curve in (owner.animation_data.drivers
+                          if owner.animation_data else ()):
+                variable = curve.driver.variables[0]
+                target = variable.targets[0]
+                # The names of the shape keys depend on who made them first.
+                read = getattr(target.id, "user", None) or target.id
+                found[f"{obj.name}, {curve.data_path}"] = (
+                    variable.type, target.id_type, type(target.id).__name__,
+                    read and read.name, target.data_path, curve.is_valid,
+                    curve.driver.is_valid)
+    return found
+
+
+def drivers(bpy):
+    """AC-F5B-14: drivers that read something that is not an object."""
+    section("P5b-03: drivers")
+
+    def scene(name, before):
+        """The drivers go `before` or after what they read."""
+        armature, found = readable(bpy, name)
+        readers = [reader(bpy, f"{name} {kind}", kind, datablock, path)
+                   for kind, datablock, path in found]
+        source = found[0][1]
+        reader(bpy, "", 'SCENE', bpy.context.scene, "frame_current",
+               source.data.shape_keys.key_blocks["clave"], "value")
+        used = [source, armature]
+        return readers + used if before else used + readers
+
+    def rotation(name):
+        """Another type of variable: it only reads objects."""
+        obj = cube(bpy, name)
+        curve = obj.driver_add("location", 2)
+        variable = curve.driver.variables.new()
+        variable.name = "a"
+        variable.type = 'TRANSFORMS'
+        variable.targets[0].id = bpy.data.objects["fuente x"]
+        variable.targets[0].transform_type = 'SCALE_X'
+        curve.driver.expression = "a"
+        return obj
+
+    everything = []
+
+    def grow(more):
+        everything.extend(more)
+        return everything
+
+    def build(before):
+        # Another object with shape keys: Blender numbers their names, and the
+        # Client does not get the same ones.
+        gone = cube(bpy, "borrada")
+        gone.shape_key_add(name="Basis")
+        other = cube(bpy, "otra malla")
+        other.shape_key_add(name="Basis")
+        bpy.data.meshes.remove(gone.data)
+        other.shape_key_add(name="clave").value = 0.9
+        everything.clear()
+        return grow([other, *scene("x", before), rotation("de giro")])
+
+    def another_key():
+        bpy.data.objects["fuente x"].shape_key_add(name="nueva")
+
+    def values():
+        # The datablocks that have the drivers are not sent for this.
+        obj = bpy.data.objects["fuente x"]
+        obj.scale.x, obj.data.vertices[7].co.z = 3, 5
+        material = bpy.data.materials["material x"]
+        material.roughness = 0.8
+        material.node_tree.nodes["Valor"].outputs[0].default_value = 6
+        obj.data.materials.update()
+
+    def new_property():
+        # In a material that the Client already has.
+        tree = bpy.data.materials["material x"].node_tree
+        value = tree.nodes.new("ShaderNodeValue")
+        value.name = "Otro"
+        value.outputs[0].default_value = 7
+        reader(bpy, "", 'NODETREE', tree,
+               'nodes["Otro"].outputs[0].default_value',
+               bpy.data.objects["x NODETREE"], "pass_index")
+        key = bpy.data.objects["fuente x"]
+        key.shape_key_add(name="ultima").value = 0.75
+        reader(bpy, "", 'KEY', key.data.shape_keys,
+               'key_blocks["ultima"].value', bpy.data.objects["x KEY"],
+               "pass_index")
+
+    def another_target():
+        curve = bpy.data.objects["x MATERIAL"].animation_data.drivers[0]
+        curve.driver.variables[0].targets[0].id = bpy.data.materials[
+            "material y"]
+
+    for before in (False, True):
+        journey(
+            bpy, "drivers antes" if before else "drivers despues",
+            lambda: build(before),
+            [("drivers y objetos nuevos", lambda: grow(scene("y", before))),
+             ("shape key nueva en lo que lee un driver", another_key),
+             ("otros valores", values),
+             ("leer algo nuevo de lo que ya estaba", new_property),
+             ("leer otro material", another_target),
+             ("quitar", lambda: bpy.data.objects["x OBJECT"].driver_remove(
+                 "location", 0) and None)],
+            lambda: describe_drivers(bpy))
+
+
+def late_drivers(bpy):
+    """What a driver reads, or the property that it writes, may arrive later or
+    never."""
+    from multi_user.bl_types import bl_action
+    purge(bpy)
+    obj = reader(bpy, "lector", 'OBJECT', cube(bpy, "leido"), "location.x")
+    bpy.data.objects["leido"].uuid = "leido"
+    data = bl_action.dump_animation_data(obj)
+    target = data["drivers"][0]["driver"]["variables"]["a"]["targets"][0]
+    check(target.get("id_uuid") == "leido",
+          "lo que lee un driver va por uuid")
+
+    other = cube(bpy, "otro")
+    bpy.data.objects.remove(bpy.data.objects["leido"])
+    bl_action.load_animation_data(data, other)
+    bl_action.load_late_drivers()
+    check(not other.animation_data.drivers,
+          "sin lo que lee, el driver no se crea")
+    found = cube(bpy, "nombre distinto", (4, 0, 0))
+    found.uuid = "leido"
+    graph = bpy.context.evaluated_depsgraph_get()
+    bl_action.load_late_drivers()
+    graph.update()
+    check(round(other.evaluated_get(graph).location.x, 3) == 5,
+          "cuando llega, el driver funciona")
+    check(len(other.animation_data.drivers) == 1
+          and other.animation_data.drivers[0].driver.variables[0].targets[0].id
+          == found, "cuando llega, se crea")
+    check(not bl_action._late_drivers, "y no queda nada pendiente")
+
+    # Its property may also arrive later, and Blender tries a driver only once.
+    broken = pickle.loads(pickle.dumps(data))
+    broken["drivers"][0]["driver"]["variables"]["a"]["targets"][0][
+        "data_path"] = "modifiers[0].strength"
+    for valid in (True, False):
+        broken["drivers"][0]["driver"]["is_valid"] = valid
+        other.animation_data_clear()
+        bl_action.load_animation_data(broken, other)
+        check(bool(other.animation_data.drivers) != valid,
+              "un driver espera a la propiedad que lee" if valid
+              else "si tampoco funciona en el Host, se crea igual")
+
+    wrong = pickle.loads(pickle.dumps(data))
+    wrong["drivers"].insert(0, dict(
+        wrong["drivers"][0], data_path='modifiers["no existe"].strength'))
+    other.animation_data_clear()
+    bl_action.load_animation_data(wrong, other)
+    bl_action.load_late_drivers()
+    check([curve.data_path for curve in other.animation_data.drivers]
+          == ["location"], "un driver imposible no impide cargar los demas")
+    bl_action.load_animation_data(None, other)
+    check(not bl_action._late_drivers,
+          "si el Host lo quita, deja de esperarse")
+
+    bl_action.load_animation_data(wrong, other)
+    bpy.data.objects.remove(other)
+    bl_action.load_late_drivers()
+    check(not bl_action._late_drivers,
+          "ni se espera por un objeto que ya no existe")
+
+    old = pickle.loads(pickle.dumps(data))
+    target = old["drivers"][0]["driver"]["variables"]["a"]["targets"][0]
+    del target["id_uuid"], target["id_part"]
+    target["id"] = "nombre distinto"
+    obj.animation_data_clear()
+    bl_action.load_animation_data(old, obj)
+    check(obj.animation_data.drivers[0].driver.variables[0].targets[0].id
+          == found, "una sesion guardada antes se carga por nombre")
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1017,7 +1431,8 @@ def main():
     addon_utils.enable(PACKAGE_NAME, default_set=True, persistent=True)
 
     for test in (modifier_values, old_groups, modifier_edits, nested_groups,
-                 panels, item_lists, missing_pieces, animated_groups):
+                 panels, item_lists, missing_pieces, animated_groups, parents,
+                 parent_order, drivers, late_drivers):
         try:
             test(bpy)
         except Exception:
