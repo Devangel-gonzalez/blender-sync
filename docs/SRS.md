@@ -5,7 +5,7 @@
 | Campo                                                | Valor                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Documento                                            | SRS-PLAYBLAST-001                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Versión                                              | **2.9** — línea base estable + enmiendas ADR-001 + enmienda D-60 + alcance v2.4 con encaje decidido (v2.5) + precisiones de cierre de la fase 5 (v2.7) + Blender mínimo 5.2.3 LTS (v2.8) + cierre de la fase 5b (v2.9)                                                                                                                                                                                                                                                       |
+| Versión                                              | **2.10** — línea base estable + enmiendas ADR-001 + enmienda D-60 + alcance v2.4 con encaje decidido (v2.5) + precisiones de cierre de la fase 5 (v2.7) + Blender mínimo 5.2.3 LTS (v2.8) + cierre de la fase 5b (v2.9) + keyframes en vivo (v2.10)                                                                                                                                                                                                                          |
 | Fecha                                                | 28 de diciembre de 2026                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Estado                                               | **Revisado y cerrado por el mantenedor.** 21 decisiones aplicadas y aprobadas, más 5 aclaraciones de su revisión final (changelog 36–40). **v2.1.1: dos correcciones factuales posteriores al cierre (changelog 41–42), sin cambio de requisitos ni de decisiones; el SRS sigue cerrado.** Sustituye íntegramente a la v1. **v2.3: enmienda D-60 aprobada por el mantenedor** (Action temporal de pose cuando no hay Action utilizable); revierte E-09 en el caso sin Action |
 | Enmiendas ADR-001                                    | **v2.2**: Live Sync de `object_transform`, incorporación no destructiva, presencia/playhead no invasivo y criterios SRS AC-15…AC-19                                                                                                                                                                                                                                                                                                                                          |
@@ -37,6 +37,7 @@ Esta separación es deliberada y es la corrección estructural más importante d
 | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Funcionalidad 2** — Live Sync de pose y transformación de objetos (§5) | **En alcance.** Es el núcleo de la release                                                                                                                                                                                                                                                    |
 | **Live Sync de transformación de objetos**                               | **En alcance en R1.** G/R/S de objetos seleccionados se previsualiza en vivo sin commits continuos. Los datos definitivos llegan por porcelain                                                                                                                                                |
+| **Live Sync de keyframes** (§5.13)                                       | **En alcance en R1** desde la v2.10. Arrastrar keyframes en el Dope Sheet, el Action Editor, la línea de tiempo y el Graph Editor se ve en el Cliente mientras se arrastran. El resultado definitivo llega por porcelain                                                                      |
 | **Funcionalidad 1** — Toggle global de commit/push constante (§4)        | **Implementada, pero FUERA DE SOPORTE.** Se conserva intacta, sigue siendo utilizable y no se retira del producto. No es un requisito de R1: no se garantiza, no se mantiene y no se corrigen sus defectos. Su documentación se conserva completa por si se recupera en una versión posterior |
 | **Porcelain** (commit/push/apply del repositorio)                        | **En alcance y fundamental.** No debe confundirse con F1: F1 es el armado continuo por datablock; porcelain es el transporte de datos confirmados y es imprescindible                                                                                                                         |
 | **Phantom Keyframe Update (PKU)**                                        | **Posterior a R1.** En R1 no sobrevive ningún keyframe temporal. Las cláusulas condicionales sobre `Phantom Keyframe Mode` que aparecen en §3.5, §6.2 y §7.9 están **reservadas para esa versión** y no alteran el comportamiento de R1, que es incondicional                                 |
@@ -249,7 +250,7 @@ Heredadas del addon base y operativas en R1. Se documentan porque afectan a lo q
 
 **Mientras el Host arrastra un valor de la escena**, como el rango, el Cliente recibe el primer cambio enseguida, después uno por segundo como mucho y el valor final al soltar. Arrastrar no debe frenar la reproducción del Cliente.
 
-Lo que **no** se replica en ningún caso es la posición del playhead: el Cliente controla su propio timeline (§3.1).
+Lo que **no** se replica en ningún caso es la posición del playhead: el Cliente controla su propio timeline. Solo la toma del Host una vez, al entrar (§3.1).
 
 #### 2.6 Opciones heredadas con efectos que el usuario debe conocer
 
@@ -275,9 +276,10 @@ El addon base trae controles que no fueron diseñados para este producto. Se doc
 - No se debe ejecutar bpy.context.screen.is_animation_playing = False en el Cliente como parte del flujo de Live Sync.
 - No se debe ejecutar bpy.context.scene.frame_set() en el Cliente para forzar un frame específico como parte del flujo de Live Sync.
 - **La prohibición cubre cualquier mecanismo equivalente**, no solo la llamada literal: asignar `scene.frame_current` desde un temporizador u operador modal tiene el mismo efecto que `frame_set()`.
+- **Única excepción (v2.10): al entrar en la sesión**, el Cliente se coloca una sola vez en el fotograma en el que está el Host, cuando pasa a su escena. Después nada vuelve a mover su playhead, y entrar no detiene la reproducción.
 - **Alcance exacto de la prohibición: el comportamiento automático del addon.** Lo que nunca puede ocurrir es que el sistema altere el timeline del Cliente **por su cuenta**, como parte del flujo de sincronización. **No** se prohíbe ofrecer al usuario un control **explícito, voluntario y reversible** para seguir el tiempo del Host: eso es el usuario manejando su propio timeline, no el addon imponiéndoselo. El control «snap to user time» (§2.6) es de esa clase y **se conserva**.
 
-**Presencia/playhead (ADR-001).** El playhead de cada peer se transmite como metadato de presencia. Mostrar el frame de otro peer en la UI no autoriza mover automáticamente el timeline local. Ningún receptor ejecuta `frame_set()` ni asigna `frame_current` automáticamente por presencia. «Snap to user time» sigue siendo acción explícita del usuario.
+**Presencia/playhead (ADR-001).** El playhead de cada peer se transmite como metadato de presencia. Mostrar el frame de otro peer en la UI no autoriza mover automáticamente el timeline local. Ningún receptor ejecuta `frame_set()` ni asigna `frame_current` automáticamente por presencia, salvo esa única vez al entrar. «Snap to user time» sigue siendo acción explícita del usuario.
 
 #### 3.2 NO SILENCIAR EL HUESO
 
@@ -298,6 +300,7 @@ El addon base trae controles que no fueron diseñados para este producto. Se doc
 - NO se deben crear 60 keyframes por segundo ni keyframes en cada frame del bucle.
 - Solo se manipula UN keyframe temporal por hueso editado, ubicado en el frame específico del Host.
 - Ese keyframe se actualiza (no se recrea) cada vez que el Host mueve el hueso durante la misma transformación interactiva.
+- **Excepción, §5.13**: mientras el Host arrastra keyframes, el Cliente mueve esos mismos keyframes en su copia. No crea ninguno que el Host no tenga.
 
 #### 3.5 MODIFICACIÓN TEMPORAL DE LA ANIMACIÓN DEL CLIENTE
 
@@ -306,7 +309,7 @@ El addon base trae controles que no fueron diseñados para este producto. Se doc
 - Los valores originales de los keyframes afectados se guardan en memoria antes de cualquier sobreescritura.
 - Si el Host cancela la edición, los valores originales se restauran completamente, devolviendo la animación a su estado previo a la edición interactiva.
 - Si el Host confirma la edición, el commit/push real del repositorio actualiza los datos de la animación. Los datos temporales son reemplazados por los datos confirmados.
-- Ninguna modificación temporal debe sobrevivir a la cancelación de la edición ni convertirse en permanente fuera del flujo de commit/push del repositorio. **En R1 esto es incondicional: no sobrevive ningún keyframe temporal.**
+- Ninguna modificación temporal debe sobrevivir a la cancelación de la edición ni convertirse en permanente fuera del flujo de commit/push del repositorio. **En R1 esto es incondicional: no sobrevive ningún keyframe temporal.** Al quitarlo, la curva queda como estaba, **incluidas las asas de los keyframes vecinos**. Los keyframes arrastrados en vivo siguen §5.13.
 - _[Reservado para la PKU, no aplica a R1]_: el modo `Phantom Keyframe Mode` podrá autorizar la persistencia deliberada de keyframes fantasma. Mientras esa versión no exista, la cláusula anterior no tiene excepciones.
 
 #### 3.6 RENDIMIENTO
@@ -591,9 +594,8 @@ En el Cliente, la transformación recibida se manifiesta como un keyframe tempor
   - Frame actual del Host
   - **Canales crudos**: `location`, `rotation`, `scale`
   - **`rotation_mode`** del hueso
-  - `matrix_basis`, por compatibilidad con visores de compilación anterior
 - **Los canales crudos son normativos, no un detalle de implementación.** Una matriz no puede representar más de una vuelta completa: un euler de 270° del Host se descompondría en −90° en el visor. Misma pose visible, valor almacenado distinto, y la animación del visor reproduciría mal. Enviar los canales crudos junto al modo de rotación preserva la fidelidad.
-- Frecuencia: **60 Hz**. Se envía también un latido periódico aunque no haya movimiento, para que un visor que se conecte a mitad de la selección reconstruya el overlay.
+- Frecuencia: hasta **60 Hz**. **Solo se envían los huesos que han cambiado.** Todos los huesos de un mismo instante viajan juntos. Cuando entra un visor, el Host envía el estado completo enseguida. Además, mientras dura la selección, lo envía una vez por segundo como **latido**.
 - Si el Host hace scrub durante la edición, el overlay del visor **se mueve al nuevo frame** y el frame anterior se restaura (§9.3).
 
 **Paso 3a: Confirmación (click izquierdo o Enter)**
@@ -731,9 +733,9 @@ La animación del Cliente sí se modifica temporalmente durante la edición inte
 
 #### 5.7 Formato del Mensaje TCP (Canal Live Sync)
 
-Esquema plano, un mensaje por hueso. **Los nombres de campo son ilustrativos (§0.1); la obligatoriedad y el contenido son normativos.**
+Esquema plano. `"start"` y `"end"` llevan un hueso por mensaje; `"update"` lleva **todos los huesos que cambiaron en ese instante** (v2.10). **Los nombres de campo son ilustrativos (§0.1); la obligatoriedad y el contenido son normativos.**
 
-**Campos obligatorios en los tres tipos de mensaje**: `channel`, `action`, `armature_uuid`, `bone_name`, `frame`. Un mensaje al que falte `armature_uuid` o `bone_name` **se descarta**: sin ellos no hay forma de saber a qué hueso de qué armadura pertenece.
+**Campos obligatorios en los tres tipos de mensaje**: `channel`, `action`, `armature_uuid`, `frame`, y `bone_name` de cada hueso. Lo que llegue sin `armature_uuid` o sin `bone_name` **se descarta**: sin ellos no hay forma de saber a qué hueso de qué armadura pertenece.
 
 `"start"` — apertura por selección:
 
@@ -754,17 +756,15 @@ Esquema plano, un mensaje por hueso. **Los nombres de campo son ilustrativos (§
   "channel": "live_sync",
   "action": "update",
   "armature_uuid": "uuid-de-la-armadura-duena",
-  "bone_name": "DEF-Shaft_01",
   "frame": 30,
-  "location": [0.0, 0.0, 0.0],
-  "rotation_mode": "QUATERNION",
-  "rotation": [1.0, 0.0, 0.0, 0.0],
-  "scale": [1.0, 1.0, 1.0],
-  "matrix_basis": [
-    [1, 0, 0, 0],
-    [0, 1, 0, 0],
-    [0, 0, 1, 0],
-    [0, 0, 0, 1]
+  "bones": [
+    {
+      "bone_name": "DEF-Shaft_01",
+      "location": [0.0, 0.0, 0.0],
+      "rotation_mode": "QUATERNION",
+      "rotation": [1.0, 0.0, 0.0, 0.0],
+      "scale": [1.0, 1.0, 1.0]
+    }
   ]
 }
 ```
@@ -785,7 +785,7 @@ Esquema plano, un mensaje por hueso. **Los nombres de campo son ilustrativos (§
 **Notas normativas del contrato.**
 
 - `rotation` se interpreta según `rotation_mode`. **`rotation_mode` es obligatorio en `"update"`**: sin él, un cuaternión y un euler son indistinguibles y el visor escribiría en la ruta de datos equivocada.
-- `matrix_basis` se conserva **por compatibilidad** con visores de compilación anterior. Un visor actual usa los canales crudos. Un mensaje que traiga solo matriz sigue siendo aceptable.
+- `matrix_basis` **ya no se envía** (v2.10). Solo la leían visores de compilación anterior, y Host y Cliente deben usar la misma versión del add-on.
 - **`end` incluye siempre `frame`.** La v1 decía que «puede» incluirlo; es obligatorio.
 - `armature_uuid` identifica a la **armadura dueña del hueso**, no a la armadura activa del Host. Es lo que hace posible el multi-armadura (§5.11).
 - Un `"update"` que llegue sin `"start"` previo —visor que se conectó a mitad de la selección— **reconstruye el overlay**: trae toda la información que un `"start"` aporta. Pero si ese visor ya vio el `"end"` de ese hueso, el `"update"` es un resto en vuelo y **no debe resucitar el overlay**.
@@ -876,6 +876,27 @@ Reglas observables:
 9. La transformación de objeto respeta padres, constraints y animación existente; no hace action swapping ni mute de curvas.
 10. Si no hay animación gobernante, el preview es reversible y no crea Actions/keyframes permanentes por accidente.
 
+#### 5.13 LIVE SYNC DE KEYFRAMES
+
+Mientras el Host arrastra keyframes, el Cliente ve cómo cambia la animación en su propia reproducción, sin esperar a que el Host suelte.
+
+**Qué cubre.** Mover y escalar keyframes en el Dope Sheet, el Action Editor, la línea de tiempo y el Graph Editor. En el Graph Editor, también cambiar su valor, girarlos y mover sus asas. Vale para cualquier Action de la sesión: rigs, objetos, shape keys, cámaras y materiales.
+
+**Qué no cubre.** Insertar, borrar o pegar keyframes sin arrastrarlos, que llega por porcelain como hasta ahora. Tampoco las tiras de NLA, los marcadores, Grease Pencil ni las máscaras.
+
+**Reglas.**
+
+1. No hay commit ni push durante el arrastre.
+2. **Al soltar**, el Cliente conserva lo que está viendo hasta que llega el dato definitivo por porcelain, y entonces lo sustituye. La animación anterior no vuelve a aparecer entre medias. Si el dato no llega en 10 segundos, el Cliente restaura la animación anterior.
+3. **Al cancelar** (Esc o clic derecho), el Cliente vuelve exactamente a lo que tenía.
+4. Si hay huesos u objetos seleccionados, su keyframe temporal (§5.4) sigue funcionando durante el arrastre, en las mismas curvas.
+5. Un keyframe que cae encima de otro lo sustituye al soltar, igual que en el Host.
+6. Si el Cliente se desconecta, o entra a mitad del arrastre, no queda ningún keyframe a medias.
+7. El timeline del Cliente no se mueve ni se detiene.
+8. Cada keyframe conserva su interpolación, su aceleración, sus asas y los valores de Back y Elastic, también cuando pasa por encima de otro.
+
+**Por qué al soltar no se restaura, al revés que con la pose (§5.4).** Confirmar una pose no la guarda: hace falta un keyframe. Soltar un keyframe sí cambia la animación del Host, así que el dato definitivo llega siempre.
+
 ### 6. INTERACCIÓN ENTRE FUNCIONALIDAD 1 Y FUNCIONALIDAD 2
 
 #### 6.1 Principio General
@@ -938,7 +959,7 @@ En la fase de confirmación (Fase 3a), ambas funcionalidades actúan brevemente 
 1. El canal de pose envía `"end"` cuando el Host **deselecciona** el hueso.
 2. Porcelain publica los datos confirmados por el canal del repositorio, si los hay.
 3. **El Cliente procesa primero `"end"` y restaura el overlay; después aplica los datos del repositorio.** Este orden es obligatorio en R1 y prevalece sobre la redacción de retención que la v1 tenía en §5.4, ya corregida.
-4. **Caso de invalidación**: si los datos del repositorio llegan y reconstruyen el Action _mientras_ el overlay está vivo, los respaldos del overlay quedan obsoletos. En ese caso el Cliente **descarta el overlay sin restaurarlo** —restaurar escribiría valores obsoletos sobre curvas recién aplicadas, que es como desaparecía un keyframe que el Host acababa de confirmar—. No se pierde nada: el Host reenvía la pose en un latido y el overlay se reconstruye. La contabilidad de procedencia de las curvas creadas (§5.6 Caso C) **debe sobrevivir a ese descarte**, para que la poda posterior pueda acotarse.
+4. **Caso de invalidación**: si los datos del repositorio llegan y reconstruyen el Action _mientras_ el overlay está vivo, los respaldos del overlay quedan obsoletos. En ese caso el Cliente **descarta el overlay sin restaurarlo** —restaurar escribiría valores obsoletos sobre curvas recién aplicadas, que es como desaparecía un keyframe que el Host acababa de confirmar—. No se pierde nada: el Cliente recuerda la última pose recibida y reconstruye el overlay con ella. La contabilidad de procedencia de las curvas creadas (§5.6 Caso C) **debe sobrevivir a ese descarte**, para que la poda posterior pueda acotarse.
 
 #### 6.5 Qué llega al Cliente con los toggles desarmados
 
@@ -974,11 +995,11 @@ _Auto-keying sigue fuera del alcance de R1 (§0.2); este requisito no lo incorpo
 2. NO silenciar (`mute`) las Curvas F del hueso editado. No usar `fcurve.mute = True`. El hueso debe seguir animándose.
 3. NO congelar ni desconectar el hueso editado de la animación del Cliente.
 4. NO usar Action Swapping cuando existe un Action utilizable. No intercambiar `animation_data.action` ni reemplazar la Acción original del Cliente. **Excepción D-60:** sin Action utilizable, crear Action temporal con keyframes temporales, local y limpiable; solo un keyframe real del Host por porcelain lo vuelve permanente.
-5. NO crear keyframes en cada frame del bucle del Cliente. Solo se manipula UN keyframe temporal por hueso editado, ubicado en el frame específico del Host.
+5. NO crear keyframes en cada frame del bucle del Cliente. Solo se manipula UN keyframe temporal por hueso editado, ubicado en el frame específico del Host. Los keyframes que el Host arrastra se rigen por §5.13.
 6. NO usar `bone.keyframe_insert()` estándar. Usar `fcurve.keyframe_points.insert()` con `options={'FAST'}`.
 7. NO usar hilos de Python (`threading`) para acceder a datos de `bpy.data`. Usar `bpy.app.timers` o handlers nativos de Blender.
 8. NO hacer commit/push por `porcelain` durante la transformación interactiva (antes de confirmar). Usar el canal TCP directo para las actualizaciones en vivo.
-9. NO dejar keyframes temporales huérfanos. Toda modificación temporal debe limpiarse al cerrarse el stream, tanto si la transformación se canceló como si se confirmó. **En R1 esto es incondicional.** _[Reservado para la PKU]_: `Phantom Keyframe Mode` podrá autorizar excepciones deliberadas; no existe en R1.
+9. NO dejar keyframes temporales huérfanos. Toda modificación temporal debe limpiarse al cerrarse el stream, tanto si la transformación se canceló como si se confirmó. **En R1 esto es incondicional.** Los keyframes arrastrados en vivo esperan al dato definitivo, con un plazo (§5.13). _[Reservado para la PKU]_: `Phantom Keyframe Mode` podrá autorizar excepciones deliberadas; no existe en R1.
 10. **NO podar ninguna curva F inventada por el overlay mientras el keyframe temporal siga vivo** (§5.6, Caso C). La poda solo se admite tras la invalidación del overlay y acotada por procedencia. Nunca sobre curvas legítimas del animador.
 11. **NO forzar `hide_select` sobre los objetos del Cliente** en función de la propiedad o de la condición de solo-lectura (§3.8). El Cliente puede seleccionar siempre.
 12. **El Cliente NO publica nada, por ninguna vía** (§1.4, INV-1). Esto incluye las rutas auxiliares: dependencias externas de imagen y rutas de fichero, la rama de escena, los temporizadores de anotación y los botones manuales de commit/push. Un visor que daña el trabajo del animador es el fallo de mayor gravedad del producto.
@@ -990,7 +1011,7 @@ _Auto-keying sigue fuera del alcance de R1 (§0.2); este requisito no lo incorpo
 ### 8. CONSIDERACIONES DE RENDIMIENTO
 
 1. **Inserción de keyframes**: Usar siempre `options={'FAST'}` para evitar recálculo de tangentes y actualizaciones pesadas del depsgraph. Esto hace la inserción casi instantánea.
-2. **Frecuencia de actualización**: el stream de pose emite a **60 Hz** (intervalo de 1/60 s), con un latido periódico adicional cuando no hay movimiento. Lo que el Host produce se envía al momento, sin esperar a un ciclo. No saturar la red ni el socket. La v1 decía «30-60 FPS»; el valor real y normativo es 60 Hz.
+2. **Frecuencia de actualización**: el stream de pose emite hasta a **60 Hz** (intervalo de 1/60 s) y **solo envía lo que cambia**, con un latido de 1 segundo como respaldo. Lo que el Host produce se envía al momento, sin esperar a un ciclo. No saturar la red ni el socket. La v1 decía «30-60 FPS»; el valor real y normativo es 60 Hz.
 3. **Recomendación de uso sobre qué datablocks armar** _(ORIENTATIVA — no normativa)_.
 
 > **Estatus de esta tabla: recomendación de uso, no restricción.** El addon **no bloquea ningún tipo de datablock**: el usuario arma lo que quiera, incluidos `mesh`, `image` y `volume`. No existe ni debe existir un filtro por peso que le quite esa elección. La tabla orienta; no obliga. Se marca así porque la v1 la redactaba como prohibición («NO enviar…») y se contradecía a media frase al admitir que «el toggle es el que le permite al usuario elegir». Resuelto por DEC-13.
@@ -1134,13 +1155,14 @@ true_level_playblast/
 
 Serie documental del SRS. No confundir con los criterios técnicos `TDD AC-15…AC-20` del TDD §16; las referencias cruzadas deben prefijarse con `SRS` o `TDD`.
 
-| ID    | Criterio                                                                                                                                     |
-| ----- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| AC-15 | G/R/S de objeto en Host produce preview live en Cliente sin commits continuos                                                                |
-| AC-16 | Cancelar/deseleccionar/desconectar no deja transformación de objeto fantasma                                                                 |
-| AC-17 | Keyframes reales de objeto llegan por porcelain                                                                                              |
-| AC-18 | Playheads/presencia no fuerzan timeline remoto                                                                                               |
-| AC-19 | Default de conexión es Nueva escena; Combinar está oculto en General settings y es opt-in avanzado; no existe Reemplazar ni purga automática |
+| ID    | Criterio                                                                                                                                                                                    |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AC-15 | G/R/S de objeto en Host produce preview live en Cliente sin commits continuos                                                                                                               |
+| AC-16 | Cancelar/deseleccionar/desconectar no deja transformación de objeto fantasma                                                                                                                |
+| AC-17 | Keyframes reales de objeto llegan por porcelain                                                                                                                                             |
+| AC-18 | Playheads/presencia no fuerzan timeline remoto, salvo una vez al entrar (§3.1)                                                                                                              |
+| AC-19 | Default de conexión es Nueva escena; Combinar está oculto en General settings y es opt-in avanzado; no existe Reemplazar ni purga automática                                                |
+| AC-20 | Arrastrar keyframes en el Host se ve en el Cliente mientras se arrastran, sin commits continuos; al soltar no reaparece la animación anterior y al cancelar vuelve exactamente la que había |
 
 ### 13. TRAZABILIDAD Y CONTROL DE CAMBIOS
 
@@ -1202,6 +1224,7 @@ Las filas **1–35** corresponden a la v2.0 (16 nov 2026). Las filas **36–40**
 | 49 | §3.9 punto 7, §4.4, §6.1 y §6.6: puestos al día con lo implementado en P5-06 y P5-07. Con algo seleccionado, los cambios de `Object` y `Armature` se publican en reposo, sin la pose ni la transformación; el gate distingue un arrastre en curso de uno terminado. Sin cambio de requisitos | Cierre de la fase 5 |
 | 50 | Ficha del producto: el Blender mínimo pasa de 4.5.0 a **5.2.3 LTS** (D-35, decisión del mantenedor, 28 dic 2026). Se aplica en el código y en el manifiesto en la fase 5b. La plataforma de referencia probada pasa a 5.2.6 LTS, donde se ejecutó VP-28. La fila 41 queda como registro | Mantenedor · D-35 |
 | 51 | Cierre de la fase 5b (v2.9, 30 dic 2026). §2.2: el Cliente entra en la escena del Host. §2.5: arrastre de valores de la escena. §3.8: Ctrl+Z en el Cliente. §5.4: cada fotograma se dibuja una sola vez mientras el Cliente reproduce. §6: edición con el Host reproduciendo. §8: envío inmediato | Criterios AC-F5B-16 a 36, aprobados por el mantenedor |
+| 52 | **Keyframes en vivo** (v2.10, 30 dic 2026). §5.13 nuevo; §0.2, §3.4, §3.5, §7 y §12.1 lo recogen. §5.3, §5.7, §6.4 y §8: los huesos de un mismo instante viajan juntos, solo se envía lo que cambia, el latido pasa a 1 segundo y `matrix_basis` deja de enviarse. §3.1 y §2.6: al entrar, el Cliente va una sola vez al fotograma del Host | Fase 5c, D-61 a D-63 y D-65 |
 
 #### 13.2 Correcciones factuales aplicadas
 
@@ -1264,4 +1287,4 @@ Se verificaron en el código y se conservan **intactas**, salvo la excepción ex
 
 ---
 
-_Fin del SRS v2.9. Documento aprobado por el mantenedor tras las 21 decisiones de `Decisiones_SRS-v2.md` y las 10 contradicciones resueltas en `Contradicciones_decisiones.md`. El apéndice no normativo de la v1 se ha trasladado a `ROADMAP.md`._
+_Fin del SRS v2.10. Documento aprobado por el mantenedor tras las 21 decisiones de `Decisiones_SRS-v2.md` y las 10 contradicciones resueltas en `Contradicciones_decisiones.md`. El apéndice no normativo de la v1 se ha trasladado a `ROADMAP.md`._

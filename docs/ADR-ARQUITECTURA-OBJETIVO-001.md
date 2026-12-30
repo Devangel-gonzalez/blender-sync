@@ -1,18 +1,18 @@
 # ADR-ARQUITECTURA-OBJETIVO-001 · Arquitectura objetivo mantenible para True Level: Playblast
 
-| Campo                           | Valor                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Versión del documento           | **v1.4 · APROBADO · enmienda D-60 consolidada**                                                                                                                                                                                                                                                                                                                                                                                |
-| Estado                          | **APROBADO por el mantenedor · enmiendas normativas consolidadas en SRS v2.3, TDD v4.9, checklist v1.20 y diario 025; D-60 aprobada**                                                                                                                                                                                                                                                                                          |
-| Fecha                           | 2026-11-28                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Historial                       | v1.0 propuesta inicial; v1.1 aclaraciones sobre `object_transform`, playheads, incorporación y versionado; v1.2 aprobación con fases separadas, retiro de `Reemplazar`, `Combinar` oculto en settings y casilla única de ajustes de tiempo; v1.3 consolidación de enmiendas aprobadas y estado documental actualizado; v1.4 enmienda D-60: Action temporal de pose sin Action utilizable, revierte E-09 en ese caso, solo pose |
-| Decisión de alcance             | **Opción A revisada aprobada**: R1 = Live Sync de pose + Live Sync de transformación de objetos + porcelain para datos definitivos                                                                                                                                                                                                                                                                                             |
-| Código funcional de referencia  | `blender-sync` `d62755a` · tag `r1-fase-01`                                                                                                                                                                                                                                                                                                                                                                                    |
-| Commit documental de referencia | `3f1e9ef` · ADR v1.0 subido por el mantenedor                                                                                                                                                                                                                                                                                                                                                                                  |
-| SRS de referencia               | `workspace-3/consolidated/SRS.md` v2.3                                                                                                                                                                                                                                                                                                                                                                                         |
-| TDD de referencia               | `workspace-3/consolidated/TDD-PLAYBLAST-001.md` v4.9                                                                                                                                                                                                                                                                                                                                                                           |
-| Fase 1 / 1b                     | Cerradas y verificadas; sus guardas se conservan como red de seguridad inicial. Fase 1c no abierta                                                                                                                                                                                                                                                                                                                             |
-| Modificaciones realizadas       | ADR y propuesta marcados como aprobados/consolidados. Enmiendas aplicadas a SRS/TDD/checklist/diario en el workspace documental. D-60 consolidada en SRS/TDD/ADR/checklist/diario/ancla. No se modifica código ni se abren fases                                                                                                                                                                                               |
+| Campo                           | Valor                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Versión del documento           | **v1.5 · APROBADO · enmiendas D-60 y D-61 consolidadas**                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Estado                          | **APROBADO por el mantenedor · enmiendas normativas consolidadas en SRS v2.3, TDD v4.9, checklist v1.20 y diario 025; D-60 aprobada**                                                                                                                                                                                                                                                                                                                                                                   |
+| Fecha                           | 2026-11-28                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Historial                       | v1.0 propuesta inicial; v1.1 aclaraciones sobre `object_transform`, playheads, incorporación y versionado; v1.2 aprobación con fases separadas, retiro de `Reemplazar`, `Combinar` oculto en settings y casilla única de ajustes de tiempo; v1.3 consolidación de enmiendas aprobadas y estado documental actualizado; v1.4 enmienda D-60: Action temporal de pose sin Action utilizable, revierte E-09 en ese caso, solo pose; v1.5 enmienda D-61: `action_keys` (antes `dope_sheet_drag`) entra en R1 |
+| Decisión de alcance             | **Opción A revisada aprobada**: R1 = Live Sync de pose + Live Sync de transformación de objetos + Live Sync de keyframes (v1.5) + porcelain para datos definitivos                                                                                                                                                                                                                                                                                                                                      |
+| Código funcional de referencia  | `blender-sync` `d62755a` · tag `r1-fase-01`                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Commit documental de referencia | `3f1e9ef` · ADR v1.0 subido por el mantenedor                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| SRS de referencia               | `workspace-3/consolidated/SRS.md` v2.3                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| TDD de referencia               | `workspace-3/consolidated/TDD-PLAYBLAST-001.md` v4.9                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Fase 1 / 1b                     | Cerradas y verificadas; sus guardas se conservan como red de seguridad inicial. Fase 1c no abierta                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Modificaciones realizadas       | ADR y propuesta marcados como aprobados/consolidados. Enmiendas aplicadas a SRS/TDD/checklist/diario en el workspace documental. D-60 consolidada en SRS/TDD/ADR/checklist/diario/ancla. No se modifica código ni se abren fases                                                                                                                                                                                                                                                                        |
 
 ---
 
@@ -20,13 +20,14 @@
 
 R1 queda definido como:
 
-> **Live Sync de pose + Live Sync de transformación de objetos + porcelain para datos definitivos.**
+> **Live Sync de pose + Live Sync de transformación de objetos + Live Sync de keyframes + porcelain para datos definitivos.**
 
 Los adapters live soportados en R1 son:
 
 ```text
 pose
 object_transform
+action_keys
 ```
 
 No se añaden adapters live para shaders, sliders, luces, modificadores, sculpt, edit mode ni otros continuos. Esos quedan para R2 o posteriores.
@@ -391,7 +392,7 @@ Reglas:
 1. `frame_current` de un peer describe dónde está ese peer; no ordena a otros peers mover su timeline.
 2. El Host puede mostrar el frame de los Clientes en la UI.
 3. El Cliente puede mostrar presencia del Host si la UI lo permite.
-4. Ningún playhead recibido por presencia debe ejecutar `frame_set()` ni asignar `frame_current` automáticamente en el receptor.
+4. Ningún playhead recibido por presencia debe ejecutar `frame_set()` ni asignar `frame_current` automáticamente en el receptor. **Excepción (v1.5, D-65)**: al entrar en la sesión, el Cliente se coloca una sola vez en el fotograma del Host.
 5. “Snap to user time” sigue siendo una acción explícita, voluntaria y reversible del usuario.
 6. La puerta de publicación debe permitir `UpdateUserMetadata` de presencia, pero no debe usarlo como caballo de Troya para datos de escena.
 
@@ -632,6 +633,21 @@ Reglas técnicas propuestas:
 
 El mecanismo exacto de overlay para objetos —keyframe temporal, conducción directa reversible o híbrido según exista Action gobernante— se especificará en la enmienda del TDD. Este ADR fija el contrato observable y la prohibición de commits continuos. **D-60 es exclusiva de pose**; no prescribe el mecanismo de `object_transform`, que se decide en la fase 1c.
 
+### 8.3b R1: action_keys (v1.5, D-61)
+
+Previsualiza los keyframes que el Host arrastra en el Dope Sheet, el Action Editor, la línea de tiempo y el Graph Editor. Es el `dope_sheet_drag` que la v1.4 dejaba fuera, con otro nombre porque también cubre el Graph Editor.
+
+```text
+entidad: action_uuid
+observe: la Action cambia mientras hay una transformación en curso
+apply: los mismos keyframes, movidos en la copia del Cliente
+durable: Action por porcelain
+cancel: restaurar
+end: conservar hasta el dato durable, con plazo
+```
+
+Conserva las reglas de `object_transform`: sin commits por cada paso, reversible y sin tocar el timeline del Cliente. Contrato observable: SRS §5.13.
+
 ### 8.4 Contrato de adapter
 
 Un adapter live futuro debe poder implementar, conceptualmente:
@@ -647,6 +663,10 @@ durable_handoff(change) -> schema/porcelain
 
 En R1, el adapter de pose puede ser una envoltura incremental sobre `HostPoseStreamer` y `ClientPoseApplier`. El adapter `object_transform` puede reutilizar la infraestructura de transporte, coalescing, heartbeat, invalidación y handoff durable, pero debe tener su propio sensor/applier de objeto.
 
+**Precisión v1.5 (D-64).** Desde la fase 5c, el motor solo recorre el registro: cada tipo vive en su propio archivo, cumple este contrato y no hereda de otro tipo. Lo que comparten varios, como el transporte y el keyframe temporal, son piezas aparte que cada adapter usa si las necesita.
+
+El contrato no da por hecho que haya keyframes, Action ni fotograma. Así cabe en R2 un único adapter genérico para propiedades (sliders, casillas, colores), identificadas por datablock, ruta de la propiedad e índice, sin uno distinto por unidad de medida. **No entra en R1.**
+
 ### 8.5 Lo que no entra en R1
 
 No se registran ni soportan como live adapters en R1:
@@ -655,7 +675,6 @@ No se registran ni soportan como live adapters en R1:
 shader_slider
 light_energy
 modifier_value
-dope_sheet_drag
 sculpt_continuous
 edit_mode_continuous
 geometry_nodes_slider
@@ -667,7 +686,7 @@ Notas:
 - `object_transform` **sí entra en R1**.
 - Los cambios de objetos que no sean transformación interactiva live pueden seguir llegando por porcelain como datos definitivos.
 - Los playheads siguen en presencia/metadata por porcelain en R1. Un canal live de presencia es futuro opcional.
-- `dope_sheet_drag` no se añade como live adapter general en R1, aunque los keyframes reales insertados/borrados sigan llegando por porcelain.
+- El arrastre de keyframes **sí entra en R1** desde la v1.5, como `action_keys` (§8.3b). Los keyframes insertados o borrados siguen llegando por porcelain.
 
 ---
 
@@ -680,6 +699,7 @@ R1 conserva estos caminos:
 ```text
 pose live → live_sync TCP
 object_transform live → live_sync TCP
+action_keys live → live_sync TCP
 dato definitivo → porcelain
 presence/playhead → UpdateUserMetadata / porcelain command channel
 ```
@@ -692,6 +712,7 @@ La política R1 debe expresar:
 | ----------------------------------------------- | -------------------------------------------------------- |
 | Pose seleccionada/arrastrada                    | live preview                                             |
 | Objeto seleccionado/transformado con G/R/S      | live preview                                             |
+| Keyframes arrastrados                           | live preview, y durable al soltar                        |
 | Keyframe real insertado/borrado                 | durable                                                  |
 | Visibilidad/restricción DD-03                   | durable, y debe publicarse aunque haya pose seleccionada |
 | Añadir/borrar objeto/colección/material/textura | durable                                                  |
@@ -741,8 +762,8 @@ R2 podrá añadir revisiones/seq más generales. R1 debe preservar los mensajes 
 
 | Área                                | Obligación R1                                                                                                                           |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Alcance funcional                   | Pose live + `object_transform` live + porcelain definitivo                                                                              |
-| Adapters live                       | `pose` y `object_transform` únicamente                                                                                                  |
+| Alcance funcional                   | Pose live + `object_transform` live + `action_keys` live + porcelain definitivo                                                         |
+| Adapters live                       | `pose`, `object_transform` y `action_keys` únicamente                                                                                   |
 | Puerta local de publicación         | Política central de salida para replicación compartida                                                                                  |
 | Guardas fase 1                      | Se conservan hasta que la puerta central esté verificada                                                                                |
 | Enforcement servidor                | Rechazo de mutaciones de grafo compartido por viewers                                                                                   |
@@ -779,6 +800,7 @@ R1 puede publicar muchos cambios por porcelain, pero solo promete previsualizaci
 ```text
 pose
 object_transform
+action_keys
 ```
 
 Esta frase debe aparecer en cualquier documento derivado:
@@ -902,13 +924,13 @@ Estos criterios se proponen para la fase arquitectónica. No sustituyen los AC d
 
 ### 12.1 Alcance
 
-| ID        | Criterio                                                                                  |
-| --------- | ----------------------------------------------------------------------------------------- |
-| ADR-AC-01 | El registry live de R1 contiene únicamente `pose` y `object_transform`                    |
-| ADR-AC-02 | No se añade ningún mensaje live para shaders/sliders/luces/modificadores/sculpt/edit mode |
-| ADR-AC-03 | Los mensajes live de pose no cambian sin enmienda explícita                               |
-| ADR-AC-04 | F1 sigue fuera de soporte; no se convierte en live adapter general                        |
-| ADR-AC-05 | Playheads/presencia siguen como metadata; no fuerzan timeline remoto                      |
+| ID        | Criterio                                                                                             |
+| --------- | ---------------------------------------------------------------------------------------------------- |
+| ADR-AC-01 | El registry live de R1 contiene únicamente `pose` y `object_transform`                               |
+| ADR-AC-02 | No se añade ningún mensaje live para shaders/sliders/luces/modificadores/sculpt/edit mode            |
+| ADR-AC-03 | Los mensajes live de pose no cambian sin enmienda explícita                                          |
+| ADR-AC-04 | F1 sigue fuera de soporte; no se convierte en live adapter general                                   |
+| ADR-AC-05 | Playheads/presencia siguen como metadata; no fuerzan timeline remoto, salvo una vez al entrar (D-65) |
 
 ### 12.2 Publicación
 
@@ -1042,7 +1064,7 @@ update
 end
 ```
 
-con los campos planos documentados en TDD §17.F, salvo enmienda explícita.
+con los campos planos documentados en TDD §17.F, salvo enmienda explícita. **Enmienda v1.5 (D-62)**: `update` lleva todos los huesos que cambiaron en ese instante y deja de llevar `matrix_basis`.
 
 `object_transform` puede añadir mensajes/canales live nuevos, pero deben estar versionados y documentados. No se introduce un wire format universal para todos los continuos futuros en R1.
 
