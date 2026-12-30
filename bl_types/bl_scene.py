@@ -23,7 +23,7 @@ import bpy
 from deepdiff import DeepDiff, Delta
 from replication.protocol import ReplicatedDatablock
 
-from ..utils import flush_history, get_preferences
+from ..utils import get_preferences
 from .bl_action import (
     dump_animation_data,
     load_animation_data,
@@ -346,9 +346,6 @@ class BlScene(ReplicatedDatablock):
                 if camera:
                     marker.camera = resolve_datablock_from_uuid(camera, bpy.data.objects)
                 marker.select = False
-        # FIXME: Find a better way after the replication big refacotoring
-        # Keep other user from deleting collection object by flushing their history
-        flush_history()
 
     @staticmethod
     def dump(datablock: object) -> dict:

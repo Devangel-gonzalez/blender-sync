@@ -2007,6 +2007,14 @@ class ClientObjectApplier(ClientPoseApplier):
 # Engine wiring
 # --------------------------------------------------------------------------- #
 
+def redraw_keyframes():
+    """Blender does not redraw these editors when a script moves a keyframe."""
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type in {'DOPESHEET_EDITOR', 'GRAPH_EDITOR'}:
+                area.tag_redraw()
+
+
 class LiveSyncEngine:
     """Owns the transport and both ends of the state machine."""
 
@@ -2180,6 +2188,8 @@ class LiveSyncEngine:
                     self.applier.apply(message)
             except Exception as e:
                 logging.info(f"Live Sync: bad message ignored ({e!r})")
+
+        redraw_keyframes()
 
         if logging.getLogger().isEnabledFor(logging.INFO):
             kinds = {}

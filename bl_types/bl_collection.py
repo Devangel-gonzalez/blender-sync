@@ -187,10 +187,6 @@ class BlCollection(ReplicatedDatablock):
         # Link childrens
         load_collection_childrens(data['children'], datablock)
 
-        # FIXME: Find a better way after the replication big refacotoring
-        # Keep other user from deleting collection object by flushing their history
-        utils.flush_history()
-
     @staticmethod
     def dump(datablock: object) -> dict:
         dumper = Dumper()

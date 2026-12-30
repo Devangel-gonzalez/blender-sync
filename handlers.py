@@ -26,7 +26,7 @@ from replication.constants import (ADDED, COMMITED, STATE_ACTIVE,
 from replication.exception import ContextError, NonAuthorizedOperationError
 from replication.interface import session
 
-from . import live_sync, shared_data, utils
+from . import client_undo, live_sync, shared_data, utils
 from .bl_types.bl_image import packed_looks_unchanged
 from .bl_types.bl_object import keeping_pose
 from .bl_types.edits import edits
@@ -47,6 +47,8 @@ _external_turn = 0
 
 # Seconds without a frame change before sending what the changes reported.
 FRAME_SETTLE_TIME = 0.2
+# Seconds that a scene being edited without a rest waits at most to be sent.
+SCENE_DRAG_TIME = 1.0
 # Seconds that each step of that send may take before letting Blender redraw.
 DEFERRED_STEP_TIME = 0.02
 # Frame each scene was last evaluated at. Missing: not known, see track_frame.
@@ -57,6 +59,9 @@ _deferred_scene_graph = False
 # Those of them that an undo restored, or that an operator may have changed:
 # they are sent as edits.
 _edited = set()
+# When each scene was last edited, and the first of those edits still to be sent.
+_scene_edits = {}
+_scene_held_since = None
 # Scene that was shown before the undo in course.
 _shown_scene = None
 _last_frame_change = 0.0
@@ -221,6 +226,9 @@ def on_scene_update(scene):
         dependency_updates = [u for u in blender_depsgraph.updates]
         incoming_updates = shared_data.session.applied_updates
 
+        if not live_sync.is_host():
+            find_own_edits(blender_depsgraph)
+
         # Diagnostic: what Blender actually reports
         global _last_batch_log_ms
         now_ms = utils.current_milli_time()
@@ -290,9 +298,36 @@ def on_scene_update(scene):
             return
 
         operator_finished()
-        publish([u.id.original for u in reversed(dependency_updates)]
-                + new_scenes(), distant_uuids)
+        datablocks = [u.id.original for u in reversed(dependency_updates)]
+        dragged = dragged_scenes(datablocks)
+        if dragged:
+            defer(dragged, scene_graph_changed)
+            datablocks = [datablock for datablock in datablocks
+                          if getattr(datablock, 'uuid', None) not in dragged]
+        publish(datablocks + new_scenes(), distant_uuids)
         publish_scene_graph(scene_graph_changed)
+
+
+def dragged_scenes(datablocks) -> set:
+    """uuids of the scenes among these that were already edited a moment ago.
+
+    Dragging a slider, such as that of the frame range, edits the scene at
+    every step, and each Client would load it whole as many times."""
+    global _scene_held_since
+    if not live_sync.is_host():
+        return set()
+    now = time.monotonic()
+    dragged = set()
+    for scene in datablocks:
+        if (not isinstance(scene, bpy.types.Scene) or not scene.uuid
+                or is_copied_scene(scene)):
+            continue
+        if now - _scene_edits.get(scene.uuid, 0.0) < FRAME_SETTLE_TIME:
+            dragged.add(scene.uuid)
+            if _scene_held_since is None:
+                _scene_held_since = now
+        _scene_edits[scene.uuid] = now
+    return dragged
 
 
 def is_copied_scene(datablock) -> bool:
@@ -510,7 +545,8 @@ def publish_edits():
                  - time.monotonic())
     if remaining > 0:
         return remaining
-    if _deferred or live_sync.interactive_transform_active() is not None:
+    if (any(uuid not in _scene_edits for uuid in _deferred)
+            or live_sync.interactive_transform_active() is not None):
         return FRAME_SETTLE_TIME
 
     start = time.monotonic()
@@ -614,8 +650,11 @@ def track_frame(scene, depsgraph=None):
     """Playback, and scripts that set the frame, only call frame_change_post.
     Without this, the next edit would pass for a change of frame."""
     _evaluated_frames[scene.name] = scene.frame_current_final
-    if (depsgraph and session and session.state == STATE_ACTIVE
-            and live_sync.is_host() and is_playing()):
+    if not (depsgraph and session and session.state == STATE_ACTIVE):
+        return
+    if not live_sync.is_host():
+        find_own_edits(depsgraph)
+    elif is_playing():
         find_played_edits(depsgraph)
 
 
@@ -639,6 +678,13 @@ def operator_finished() -> bool:
             break
         finished |= 'select' not in operator.bl_idname.lower()
     return finished
+
+
+def find_own_edits(depsgraph):
+    """Remember what is edited in a Client, for the next undo."""
+    client_undo.note_updates(depsgraph)
+    if operator_finished():
+        client_undo.note_operator()
 
 
 def find_played_edits(depsgraph):
@@ -717,14 +763,24 @@ def keep_received(*_):
 
     The history of Blender does not know what arrives from the Host. Going back
     in it would lose that, and leave what it keeps pointing at datablocks that
-    are no longer there, which crashes Blender."""
+    are no longer there, which crashes Blender. What was edited here is undone
+    apart: see client_undo."""
     if (session and session.state == STATE_ACTIVE
             and not live_sync.is_host()):
+        if operator_finished():
+            client_undo.note_operator()
         # The temporary keyframes come back with the next live update
         live_sync.engine.applier.cleanup()
         live_sync.engine.object_applier.cleanup()
         for _ in range(2):
             bpy.ops.ed.undo_push(message="Multiuser")
+
+
+@persistent
+def undo_own_edit(*_):
+    if (session and session.state == STATE_ACTIVE
+            and not live_sync.is_host()):
+        client_undo.undo()
 
 
 @persistent
@@ -759,12 +815,17 @@ def defer(uuids, scene_graph_changed: bool):
 
 def publish_deferred():
     """Timer: send what the changes of frame left pending, in short steps."""
-    global _deferred_scene_graph
+    global _deferred_scene_graph, _scene_held_since
     if not session or session.state != STATE_ACTIVE:
         forget_deferred()
         return None
 
-    remaining = _last_frame_change + FRAME_SETTLE_TIME - time.monotonic()
+    now = time.monotonic()
+    remaining = _last_frame_change + FRAME_SETTLE_TIME - now
+    if _scene_held_since is not None:
+        remaining = max(remaining, min(
+            max(_scene_edits.values()) + FRAME_SETTLE_TIME,
+            _scene_held_since + SCENE_DRAG_TIME) - now)
     if remaining > 0:
         return remaining
     if live_sync.interactive_transform_active() is not None:
@@ -784,15 +845,18 @@ def publish_deferred():
         if time.monotonic() - start > DEFERRED_STEP_TIME:
             return 0.0
 
+    _scene_held_since = None
     changed, _deferred_scene_graph = _deferred_scene_graph, False
     publish_scene_graph(changed)
     return None
 
 
 def forget_deferred():
-    global _deferred_scene_graph
+    global _deferred_scene_graph, _scene_held_since
     _deferred.clear()
     _edited.clear()
+    _scene_edits.clear()
+    _scene_held_since = None
     _deferred_scene_graph = False
 
 
@@ -866,6 +930,7 @@ def register():
     bpy.app.handlers.redo_pre.append(keep_shown_scene)
     bpy.app.handlers.redo_pre.append(keep_received)
     bpy.app.handlers.undo_post.append(resolve_deps_graph)
+    bpy.app.handlers.undo_post.append(undo_own_edit)
     bpy.app.handlers.redo_post.append(resolve_deps_graph)
 
     bpy.app.handlers.load_pre.append(load_pre_handler)
@@ -881,6 +946,7 @@ def unregister():
     bpy.app.handlers.redo_pre.remove(keep_shown_scene)
     bpy.app.handlers.redo_pre.remove(keep_received)
     bpy.app.handlers.undo_post.remove(resolve_deps_graph)
+    bpy.app.handlers.undo_post.remove(undo_own_edit)
     bpy.app.handlers.redo_post.remove(resolve_deps_graph)
 
     bpy.app.handlers.load_pre.remove(load_pre_handler)

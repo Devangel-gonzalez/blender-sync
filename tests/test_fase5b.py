@@ -43,6 +43,9 @@ applies what arrives.
 
 P5b-07: an undo in the Client, and deleting all the keyframes of something.
 
+P5b-07b: an undo in the Client takes back its own edits, its keyframe
+editors follow the live channel, and dragging the frame range is sent once.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -2751,6 +2754,305 @@ def all_keys_deleted(bpy):
         purge(bpy)
 
 
+def own_edits_undone(bpy):
+    """Ctrl+Z in a Client: what was edited in it goes back to the Host's."""
+    from types import SimpleNamespace
+    from unittest import mock
+    from multi_user import client_undo, handlers, live_sync
+    from replication.constants import STATE_ACTIVE
+    section("P5b-07b: Ctrl+Z deshace lo propio del Cliente")
+    purge(bpy)
+    data = bpy.data
+
+    def select(*names):
+        bpy.context.view_layer.update()
+        for obj in bpy.context.view_layer.objects:
+            obj.select_set(obj.name in names)
+        bpy.context.view_layer.objects.active = (
+            data.objects[names[0]] if names else None)
+
+    def did(*names, reshaped=()):
+        """An operator has finished, with this selected."""
+        select(*names)
+        client_undo.note_updates(SimpleNamespace(
+            updates=[SimpleNamespace(id=mesh) for mesh in reshaped]))
+        client_undo.note_operator()
+
+    def where(name):
+        return [round(value, 3) for value in data.objects[name].location]
+
+    def keys(name):
+        animation = data.objects[name].animation_data
+        action = animation.action if animation else None
+        return [point.co.x for point in action.layers[0].strips[0]
+                .channelbags[0].fcurves[0].keyframe_points] if action else []
+
+    session = handlers.session
+    real = session.repository
+    try:
+        scene = bpy.context.scene
+        scene.frame_set(1)
+        boxes = data.collections.new("cajas")
+        scene.collection.children.link(boxes)
+        for name in ("fija", "otra", "animada"):
+            box = cube(bpy, name)
+            scene.collection.objects.unlink(box)
+            boxes.objects.link(box)
+        parent = data.objects["animada"]
+        for frame in (1, 10):
+            parent.location.x = frame
+            parent.keyframe_insert("location", frame=frame)
+        cube(bpy, "hija").parent = parent
+        posed = rig(bpy, "rig", "rig").pose.bones["hueso"]
+        for frame in (1, 10):
+            posed.location.y = frame
+            posed.keyframe_insert("location", frame=frame)
+        scene.frame_set(1)
+        sent = Host().send(list(data.objects) + [boxes])
+        purge(bpy)
+
+        client = Client(sent)
+        client.link_roots()
+        scene.frame_set(1)
+        cube(bpy, "de antes")
+        client_undo.start()
+        with mock.patch.multiple(session, _state=STATE_ACTIVE), \
+                mock.patch.object(handlers.porcelain, "update_user_metadata"), \
+                mock.patch.object(live_sync, "is_host", lambda: False):
+            for name, x in (("fija", 2), ("otra", 3), ("fija", 4)):
+                data.objects[name].location.x = x
+                did(name)
+            did("hija")
+            client_undo.undo()
+            check(where("fija") == [0, 0, 0] and where("otra") == [3, 0, 0],
+                  "vuelve lo ultimo que se movio, y solo eso")
+            client_undo.undo()
+            check(where("otra") == [0, 0, 0], "y despues lo anterior")
+
+            mesh = data.objects["fija"].data
+            mesh.vertices[0].co.z = 9
+            did("fija", reshaped=[mesh])
+            client_undo.undo()
+            check(data.objects["fija"].data.vertices[0].co.z == 0,
+                  "vuelve una malla editada")
+
+            data.objects["fija"].keyframe_insert("location", frame=3)
+            did("fija")
+            data.objects["animada"].keyframe_insert("location", frame=3)
+            did("animada")
+            client_undo.undo()
+            check(keys("animada") == [1, 10] and keys("fija") == [3],
+                  "se quita un keyframe de algo animado")
+            client_undo.undo()
+            check(keys("fija") == [], "y el primero de algo sin animar")
+
+            data.objects["fija"].modifiers.new("Subdivision", "SUBSURF")
+            did("fija")
+            client_undo.undo()
+            check(not data.objects["fija"].modifiers, "y un modificador")
+
+            copy = data.objects["fija"].copy()
+            scene.collection.objects.link(copy)
+            copy.location.x = 5
+            did(copy.name)
+            copy.location.x = 6
+            did(copy.name)
+            did("de antes")
+            client_undo.undo()
+            check("fija.001" not in data.objects and "fija" in data.objects,
+                  "se quita una copia, aunque despues se moviera")
+            check("de antes" in data.objects,
+                  "no lo que ya estaba antes de la sesion")
+
+            data.objects.remove(data.objects["animada"])
+            data.objects.remove(data.objects["fija"])
+            did()
+            did("otra")
+            client_undo.undo()
+            check({"fija", "animada"} <= set(data.collections["cajas"]
+                                             .objects.keys()),
+                  "lo borrado vuelve a su coleccion")
+            check(keys("animada") == [1, 10] and data.objects["hija"].parent
+                  == data.objects["animada"],
+                  "con su animacion y sus hijos")
+
+            bones = data.objects["rig"].pose.bones
+            bones["otro hueso"].location.x = 2
+            bones["hueso"].location.y = 7
+            did("rig")
+            client_undo.undo()
+            check(tuple(bones["otro hueso"].location) == (0, 0, 0)
+                  and bones["hueso"].location.y == 1,
+                  "vuelve la pose, con o sin animacion")
+
+            data.objects["otra"].location.x = 3
+            did("otra")
+            node = client.repository.graph.get(data.objects["otra"].uuid)
+            known = node.data
+            node.data = dict(known, transforms=dict(
+                known["transforms"], matrix_basis=[
+                    [1, 0, 0, 8], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]))
+            client_undo.undo()
+            check(where("otra") == [8, 0, 0],
+                  "vuelve a lo ultimo que llego del Host")
+
+            data.objects["fija"].location.x = 3
+            did("fija")
+            bpy.ops.object.mode_set(mode="EDIT")
+            client_undo.undo()
+            inside = where("fija")
+            bpy.ops.object.mode_set(mode="OBJECT")
+            client_undo.undo()
+            check(inside == [3, 0, 0] and where("fija") == [0, 0, 0],
+                  "en Edit Mode espera a salir")
+
+            for x in (3, 4, 5):
+                data.objects["fija"].location.x = x
+                did("fija")
+            with mock.patch.object(client_undo, "is_as_received",
+                                   wraps=client_undo.is_as_received) as compared:
+                client_undo.undo()
+                client_undo.undo()
+                check(where("fija") == [0, 0, 0] and compared.call_count == 1,
+                      "varios cambios de lo mismo se comparan una vez")
+
+            before = {obj.name: where(obj.name) for obj in data.objects}
+            client_undo.undo()
+            check(before == {obj.name: where(obj.name)
+                             for obj in data.objects},
+                  "sin nada propio que deshacer, no cambia nada")
+
+            for playing in (False, True):
+                with mock.patch.object(handlers, "operator_finished",
+                                       lambda: True), \
+                        mock.patch.object(client_undo, "note_operator") as note:
+                    if playing:
+                        handlers.track_frame(
+                            scene, bpy.context.view_layer.depsgraph)
+                    else:
+                        handlers.on_scene_update(scene)
+                check(note.called, "se recuerda cada operacion"
+                      + (" al reproducir" if playing else ""))
+    finally:
+        client_undo.start()
+        session.repository = real
+        purge(bpy)
+
+
+def keyframes_redrawn(bpy):
+    """The keyframe editors of the Client follow every live update."""
+    import queue
+    from types import SimpleNamespace
+    from unittest import mock
+    from multi_user import live_sync
+    section("P5b-07b: el Cliente dibuja cada dato en vivo")
+    areas = [SimpleNamespace(type=kind, tag_redraw=mock.Mock()) for kind in (
+        "DOPESHEET_EDITOR", "GRAPH_EDITOR", "PROPERTIES")]
+    window = SimpleNamespace(screen=SimpleNamespace(areas=areas))
+    fake = SimpleNamespace(context=SimpleNamespace(
+        window_manager=SimpleNamespace(windows=[window])))
+    engine = live_sync.LiveSyncEngine()
+    engine.receiver = SimpleNamespace(inbox=queue.Queue())
+    with mock.patch.object(live_sync, "bpy", fake), \
+            mock.patch.object(engine.object_applier, "apply"):
+        engine._drain_inbox()
+        check(not any(area.tag_redraw.called for area in areas),
+              "sin datos no se redibuja nada")
+        engine.receiver.inbox.put({
+            "channel": live_sync.CHANNEL, "kind": "object_transform",
+            "action": "update", "object_uuid": "u", "frame": 1})
+        engine._drain_inbox()
+        check([area.tag_redraw.called for area in areas]
+              == [True, True, False],
+              "con cada dato, los editores de keyframes y solo ellos")
+
+
+def scene_dragged(bpy):
+    """A slider of the scene, as that of the frame range, is sent when it
+    rests, and loading it does not refill the undo history of the Client."""
+    from unittest import mock
+    from multi_user import handlers, live_sync, utils
+    from multi_user.bl_types.bl_collection import BlCollection
+    from multi_user.bl_types.bl_scene import BlScene
+    from replication.constants import STATE_ACTIVE
+    section("P5b-07b: arrastrar el rango de fotogramas")
+    purge(bpy)
+    scene, clock, sent = bpy.context.scene, [100.0], []
+    old, session = scene.uuid, handlers.session
+    host = Host()
+
+    def step(seconds):
+        """The scene is edited after this time. Whether it is sent."""
+        clock[0] += seconds
+        del sent[:]
+        bpy.context.view_layer.update()
+        scene.frame_end += 1
+        dragged = handlers.dragged_scenes([scene])
+        if dragged:
+            handlers.defer(dragged, True)
+        return not dragged
+
+    def timer(seconds):
+        clock[0] += seconds
+        del sent[:]
+        handlers.publish_deferred()
+        return sent == [[scene]]
+
+    try:
+        host.send([scene])
+        with mock.patch.multiple(session, _state=STATE_ACTIVE,
+                                 repository=host.repository), \
+                mock.patch.object(live_sync, "is_host", lambda: True), \
+                mock.patch.object(handlers, "publish", sent.append), \
+                mock.patch.object(handlers, "publish_scene_graph"), \
+                mock.patch.object(handlers, "_last_frame_change", 0.0), \
+                mock.patch.object(handlers.time, "monotonic",
+                                  lambda: clock[0]):
+            handlers.forget_deferred()
+            check(step(0) and step(0.5), "un cambio suelto se envia ya")
+            check(not any(step(0.05) for _ in range(10)),
+                  "los pasos de un arrastre no")
+            check(not timer(0.1) and timer(0.15),
+                  "al soltar se envia el ultimo")
+            check(step(0.5) and not step(0.05), "otro arrastre")
+            waited = [step(0.05) or timer(0) for _ in range(25)]
+            check(waited.count(True) == 1,
+                  "si no para, se envia una vez por segundo")
+            scene.uuid, known = "", scene.uuid
+            check(not handlers.dragged_scenes([scene]),
+                  "una escena nueva no espera")
+            scene.uuid = known
+            mesh = bpy.data.meshes.new("malla")
+            check(not handlers.dragged_scenes([mesh] * 3),
+                  "ni lo que no es una escena")
+            step(5), step(0.05)
+            box = cube(bpy, "suelto")
+            host.send([box])
+            box.show_name = True
+            handlers.report(box)
+            clock[0] += handlers.FRAME_SETTLE_TIME
+            with mock.patch.object(handlers, "send_edit") as send_edit:
+                while handlers.publish_edits() == 0.0:
+                    pass
+            check(scene.uuid in handlers._deferred and send_edit.called,
+                  "un objeto editado no espera por la escena")
+            handlers.forget_deferred()
+
+        data = host.repository.rdp.dump(scene, stamp_uuid=scene.uuid)
+        box = bpy.data.collections.new("caja")
+        with mock.patch.object(utils, "flush_history") as flush:
+            BlScene.load(data, scene)
+            BlCollection.load(BlCollection.dump(box), box)
+        check(not flush.called and not hasattr(
+            sys.modules[BlScene.__module__], "flush_history"),
+            "cargarla no rellena el historial de deshacer")
+    finally:
+        handlers.forget_deferred()
+        scene.uuid = old
+        scene.frame_end = 250
+        purge(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -2763,7 +3065,8 @@ def main():
                  missing_files, strips, scenes, scenes_in_session,
                  rigs_elsewhere, boneless, undone_copy, package,
                  played_edits, entering, selection_after_undo, apply_delay,
-                 undo_in_client, all_keys_deleted):
+                 undo_in_client, all_keys_deleted, own_edits_undone,
+                 keyframes_redrawn, scene_dragged):
         try:
             test(bpy)
         except Exception:

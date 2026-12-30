@@ -2093,7 +2093,7 @@ def selected_edits(bpy, BlObject):
     """The Host sends them while something is selected, and only them."""
     from types import SimpleNamespace
 
-    from multi_user import handlers, live_sync
+    from multi_user import client_undo, handlers, live_sync
     from multi_user.bl_types import edits
     from replication import porcelain
     from replication.constants import COMMITED, STATE_ACTIVE, UP
@@ -2117,10 +2117,11 @@ def selected_edits(bpy, BlObject):
             repo.graph[uuid].state = UP
 
     engine = live_sync.engine
-    real = (handlers.session, live_sync.is_host, porcelain.push,
-            porcelain.purge_orphan_nodes, live_sync.interactive_transform_active,
+    real = (client_undo.session, handlers.session, live_sync.is_host,
+            porcelain.push, porcelain.purge_orphan_nodes,
+            live_sync.interactive_transform_active,
             handlers.DEFERRED_STEP_TIME)
-    handlers.session = SimpleNamespace(
+    client_undo.session = handlers.session = SimpleNamespace(
         state=STATE_ACTIVE, repository=repository)
     live_sync.is_host = lambda: True
     porcelain.push = push
@@ -2238,7 +2239,7 @@ def selected_edits(bpy, BlObject):
         handlers._last_report -= 1
         check(handlers.publish_edits() == handlers.FRAME_SETTLE_TIME
               and sent == [], "en mitad de un arrastre no se envia")
-        live_sync.interactive_transform_active = real[4]
+        live_sync.interactive_transform_active = real[5]
         rest()
         check(sent == ["box"], "y al soltar si")
 
@@ -2287,8 +2288,9 @@ def selected_edits(bpy, BlObject):
         check(not handlers._reported, "el Cliente no compara nada")
     finally:
         bpy.app.handlers.depsgraph_update_post.remove(handlers.on_scene_update)
-        (handlers.session, live_sync.is_host, porcelain.push,
-         porcelain.purge_orphan_nodes, live_sync.interactive_transform_active,
+        (client_undo.session, handlers.session, live_sync.is_host,
+         porcelain.push, porcelain.purge_orphan_nodes,
+         live_sync.interactive_transform_active,
          handlers.DEFERRED_STEP_TIME) = real
         engine.object_streamer.reset()
         engine.streamer.reset()

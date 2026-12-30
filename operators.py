@@ -38,7 +38,8 @@ from replication.constants import FETCHED, STATE_ACTIVE
 from replication.interface import session
 from replication.repository import Repository
 
-from . import bl_types, cache, live_sync, shared_data, timers, utils
+from . import (bl_types, cache, client_undo, live_sync, shared_data, timers,
+               utils)
 from .bl_types.bl_action import load_late_drivers
 from .handlers import can_publish, enter_host_scene, on_scene_update
 from .publication_policy import PublicationPolicy
@@ -234,6 +235,8 @@ def initialize_session():
 
     # Step 5: Clearing history
     utils.flush_history()
+
+    client_undo.start()
 
     # Step 6: Launch deps graph update handling
     bpy.app.handlers.depsgraph_update_post.append(on_scene_update)
