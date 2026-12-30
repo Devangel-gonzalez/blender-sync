@@ -17,7 +17,10 @@
 
 
 import logging
-import sys
+import os
+import re
+import stat
+from functools import lru_cache
 from pathlib import Path, WindowsPath, PosixPath
 
 import bpy
@@ -36,23 +39,66 @@ def get_filepath(filename):
     return str(cache.peer_cache_dir() / filename)
 
 
-def ensure_unpacked(datablock):
-    if datablock.packed_file:
-        logging.info(f"Unpacking {datablock.name}")
+def file_name(filepath: str) -> str:
+    """Name of a file, whatever the system. On Windows, `//folder\\file`, which is
+    how Blender writes a path relative to the .blend, is for Python the root of a
+    network share, without a name."""
+    return re.split(r"[\\/]", filepath)[-1]
 
-        filename = Path(bpy.path.abspath(datablock.filepath)).name
-        datablock.filepath = get_filepath(filename)
 
-        datablock.unpack(method="WRITE_ORIGINAL")
+@lru_cache(maxsize=None)
+def _file_hash(path: str, modified: int, size: int) -> str:
+    """Hash of a file, read again only once its date or size change.
 
-        # DD-06: nombre por hash de contenido + escritura atómica + registro
-        p = Path(datablock.filepath)
-        if p.is_file():
-            blob = p.read_bytes()
-            dest = cache.peer_cache_dir() / cache.content_filename(blob, p.suffix)
-            cache.atomic_write(dest, blob)
-            p.unlink(missing_ok=True)
-            datablock.filepath = str(dest)
+    Every image is dumped each time something changes in the scene, and an image
+    strip can have thousands of them."""
+    return file_content_hash(Path(path).read_bytes())
+
+
+def file_hash(path):
+    """None if there is no such file. One question to the disk for each file: on
+    Windows they are slow, and a strip can have hundreds."""
+    path = str(path)
+    try:
+        info = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return _file_hash(path, info.st_mtime_ns, info.st_size)
+
+
+def is_file(filepath: str) -> bool:
+    return bool(filepath) and Path(bpy.path.abspath(filepath)).is_file()
+
+
+def cached_name(filepath: str) -> str:
+    """Name that a file of the Host has in the cache of every peer. While the
+    file is missing, its own."""
+    name = file_name(filepath)
+    content = filepath and file_hash(bpy.path.abspath(filepath))
+    return content + Path(name).suffix if content else name
+
+
+# Packed files already written to the cache: session_uid and size to path.
+_exported = {}
+
+
+def source_file(datablock) -> str:
+    """Path of the file of a sound or a font. A packed one is written to the
+    cache, and stays packed."""
+    packed = datablock.packed_file
+    if not packed:
+        return datablock.filepath
+    key = datablock.session_uid, packed.size
+    path = _exported.get(key)
+    if path is None or not path.is_file():
+        content = packed.data
+        path = cache.peer_cache_dir() / cache.content_filename(
+            content, Path(file_name(datablock.filepath)).suffix)
+        cache.atomic_write(path, content)
+        _exported[key] = path
+    return str(path)
 
 
 def _dest_for(data: dict) -> Path:
@@ -122,7 +168,9 @@ class BlFile(ReplicatedDatablock):
 
         try:
             # DD-06: escritura atómica (temporal + os.replace) + registro propio
-            cache.atomic_write(Path(datablock), data['file'])
+            # El destino sale del contenido: si el fichero cambia, es otro.
+            path = _dest_for(data) if data.get('hash') else Path(datablock)
+            cache.atomic_write(path, data['file'])
 
             if get_preferences().clear_memory_filecache:
                 del data["file"]
@@ -144,13 +192,7 @@ class BlFile(ReplicatedDatablock):
             if not data:
                 return True
 
-            memory_size = sys.getsizeof(data['file'])-33
-            disk_size = datablock.stat().st_size
-
-            if memory_size != disk_size:
-                return True
-            else:
-                return False
+            return file_hash(datablock) not in (None, data.get('hash'))
 
 
 _type = [WindowsPath, PosixPath]

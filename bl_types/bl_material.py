@@ -32,6 +32,7 @@ from replication.protocol import ReplicatedDatablock
 from .bl_datablock import (get_datablock_from_uuid, load_first,
                            resolve_datablock_from_uuid)
 from .bl_action import (
+    action_aside,
     dump_animation_data,
     load_animation_data,
     resolve_animation_dependencies,
@@ -340,20 +341,6 @@ def load_active_nodes(node_tree_data: dict, node_tree: bpy.types.NodeTree):
             node.show_texture = node.name == texture_name
 
 
-def clear_nodes(node_tree: bpy.types.NodeTree):
-    """With a node, Blender removes its animation, also from the Action. The
-    Action is another datablock and is not loaded after this, so it is kept."""
-    data = node_tree.animation_data
-    action = data.action if data else None
-    if action:
-        slot = data.action_slot
-        data.action = None
-    node_tree.nodes.clear()
-    if action:
-        data.action = action
-        data.action_slot = slot
-
-
 def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeTree) -> dict:
     """Load a shader node_tree from dumped data
 
@@ -376,7 +363,8 @@ def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeT
         return
 
     # TODO: load only required nodes
-    clear_nodes(target_node_tree)
+    with action_aside(target_node_tree):
+        target_node_tree.nodes.clear()
 
     if 'interface' in node_tree_data:
         load_interface(target_node_tree, node_tree_data['interface'])

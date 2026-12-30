@@ -18,10 +18,23 @@
 from pathlib import Path
 
 import bpy
+from replication.interface import session
 from replication.protocol import ReplicatedDatablock
 
 from .bl_datablock import resolve_datablock_from_uuid
-from .bl_file import ensure_unpacked, get_filepath
+from .bl_file import cached_name, get_filepath, is_file, source_file
+
+BUILTIN = '<builtin>'
+
+
+def _shared_name(font: bpy.types.VectorFont) -> str:
+    return (BUILTIN if font.filepath == BUILTIN
+            else cached_name(source_file(font)))
+
+
+def _local_path(data: dict) -> str:
+    name = data['filename']
+    return BUILTIN if name == BUILTIN else get_filepath(name)
 
 
 class BlFont(ReplicatedDatablock):
@@ -32,29 +45,29 @@ class BlFont(ReplicatedDatablock):
 
     @staticmethod
     def construct(data: dict) -> object:
-        filename = data.get('filename')
-
-        if filename == '<builtin>':
-            return bpy.data.fonts.load(filename)
-        else:
-            return bpy.data.fonts.load(get_filepath(filename))
+        path = _local_path(data)
+        # Blender does not load a font whose file is missing.
+        return bpy.data.fonts.load(path if is_file(path) else BUILTIN)
 
     @staticmethod
     def load(data: dict, datablock: object):
-        pass
+        path = _local_path(data)
+        if datablock.filepath != path and (path == BUILTIN or is_file(path)):
+            # The path of a font cannot be changed.
+            uuid, old = datablock.uuid, datablock
+            datablock = bpy.data.fonts.load(path)
+            datablock.uuid = uuid
+            old.user_remap(datablock)
+            bpy.data.fonts.remove(old)
+            node = (session.repository.graph.get(uuid)
+                    if session.repository else None)
+            if node is not None:
+                node.instance = datablock
 
     @staticmethod
     def dump(datablock: object) -> dict:
-        if datablock.filepath == '<builtin>':
-            filename = '<builtin>'
-        else:
-            filename = Path(datablock.filepath).name
-
-        if not filename:
-            raise FileExistsError(datablock.filepath)
-
         return {
-            'filename': filename,
+            'filename': _shared_name(datablock),
             'name': datablock.name
         }
 
@@ -65,17 +78,12 @@ class BlFont(ReplicatedDatablock):
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:
-        deps = []
-        if datablock.filepath and datablock.filepath != '<builtin>':
-            ensure_unpacked(datablock)
-
-            deps.append(Path(bpy.path.abspath(datablock.filepath)))
-
-        return deps
+        path = source_file(datablock)
+        return [Path(bpy.path.abspath(path))] if is_file(path) else []
 
     @staticmethod
     def needs_update(datablock: object, data: dict) -> bool:
-        return False
+        return _shared_name(datablock) != data['filename']
 
 
 _type = bpy.types.VectorFont

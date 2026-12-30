@@ -19,10 +19,12 @@ from pathlib import Path
 
 import bpy
 
-from .bl_file import get_filepath, ensure_unpacked
+from replication.interface import session
 from replication.protocol import ReplicatedDatablock
+from .bl_file import cached_name, get_filepath, is_file, source_file
 from .dump_anything import Loader
 from .bl_datablock import resolve_datablock_from_uuid
+from .sequencer import load_strips
 
 
 class BlSound(ReplicatedDatablock):
@@ -41,28 +43,26 @@ class BlSound(ReplicatedDatablock):
     def load(data: dict, datablock: object):
         loader = Loader()
         loader.load(datablock, data)
+        # Blender reads the file again even if the path is the same.
+        datablock.filepath = get_filepath(data['filename'])
+        if session.repository is None:
+            return
+        # The strips made while the file was missing are as short as they can be.
+        for user in session.repository.graph.get_parents(data['uuid']):
+            if isinstance(user.instance, bpy.types.Scene):
+                load_strips(user.data.get('sequences'), user.instance)
 
     @staticmethod
     def dump(datablock: object) -> dict:
-        filename = Path(datablock.filepath).name
-
-        if not filename:
-            raise FileExistsError(datablock.filepath)
-
         return {
-            'filename': filename,
+            'filename': cached_name(source_file(datablock)),
             'name': datablock.name
         }
 
     @staticmethod
     def resolve_deps(datablock: object) -> list[object]:
-        deps = []
-        if datablock.filepath and datablock.filepath != '<builtin>':
-            ensure_unpacked(datablock)
-
-            deps.append(Path(bpy.path.abspath(datablock.filepath)))
-
-        return deps
+        path = source_file(datablock)
+        return [Path(bpy.path.abspath(path))] if is_file(path) else []
 
     @staticmethod
     def resolve(data: dict) -> object:
@@ -71,7 +71,7 @@ class BlSound(ReplicatedDatablock):
 
     @staticmethod
     def needs_update(datablock: object, data: dict) -> bool:
-        return False
+        return cached_name(source_file(datablock)) != data['filename']
 
 
 _type = bpy.types.Sound

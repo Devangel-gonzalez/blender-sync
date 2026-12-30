@@ -51,6 +51,12 @@ deleyables = []
 stop_modal_executor = False
 
 
+def is_file_node(node) -> bool:
+    """A file has to be in the cache before the font or the sound that reads it
+    is constructed."""
+    return node.data['type_id'] in ('WindowsPath', 'PosixPath')
+
+
 def draw_user(username, metadata, radius=0.01, intensity=10.0):
     view_corners = metadata.get("view_corners")
     color = metadata.get("color", (1, 1, 1, 0))
@@ -188,6 +194,9 @@ def initialize_session():
             if node_ref is None:
                 logging.error(f"Can't construct node {node}")
             elif node_ref.state == FETCHED:
+                if is_file_node(node_ref):
+                    porcelain.apply(session.repository, node)
+                    continue
                 if node_ref.instance is None:
                     node_ref.instance = session.repository.rdp.resolve(node_ref.data)
                 if node_ref.instance is None:
@@ -1021,7 +1030,11 @@ class SessionLoadSaveOperator(bpy.types.Operator, ImportHelper):
         nodes = [repo.graph.get(n) for n in repo.index_sorted]
 
         # Step 1: Construct nodes
+        for node in filter(is_file_node, nodes):
+            porcelain.apply(repo, node.uuid)
         for node in nodes:
+            if is_file_node(node):
+                continue
             node.instance = bpy_protocol.resolve(node.data)
             if node.instance is None:
                 node.instance = bpy_protocol.construct(node.data)

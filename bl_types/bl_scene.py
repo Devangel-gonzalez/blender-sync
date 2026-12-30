@@ -37,8 +37,9 @@ from .bl_collection import (
     resolve_collection_dependencies,
 )
 from .bl_datablock import resolve_datablock_from_uuid
-from .bl_file import get_filepath
+from .bl_file import is_file
 from .dump_anything import Dumper, Loader
+from .sequencer import dump_strips, load_strips, strip_files
 
 RENDER_SETTINGS = [
     'dither_intensity',
@@ -276,106 +277,6 @@ VIEW_SETTINGS = [
 ]
 
 
-def dump_sequence(sequence) -> dict:
-    """ Dump a sequence to a dict
-
-    :arg sequence: sequence to dump
-    :type sequence: bpy.types.Strip
-    :return dict:
-    """
-    dumper = Dumper()
-    dumper.exclude_filter = [
-        'lock',
-        'select',
-        'select_left_handle',
-        'select_right_handle',
-        'strobe'
-    ]
-    dumper.depth = 1
-    data = dumper.dump(sequence)
-
-    # TODO: Support multiple images
-    if sequence.type == 'IMAGE':
-        data['filenames'] = [e.filename for e in sequence.elements]
-
-    # Effect strip inputs
-    input_count = getattr(sequence, 'input_count', None)
-    if input_count:
-        for n in range(input_count):
-            input_name = f"input_{n+1}"
-            data[input_name] = getattr(sequence, input_name).name
-
-    return data
-
-
-def load_sequence(sequence_data: dict,
-                  sequence_editor: bpy.types.SequenceEditor):
-    """ Load sequence from dumped data
-
-        :arg sequence_data: sequence to dump
-        :type sequence_data:dict
-        :arg sequence_editor: root sequence editor
-        :type sequence_editor: bpy.types.SequenceEditor
-    """
-    strip_type = sequence_data.get('type')
-    strip_name = sequence_data.get('name')
-    strip_channel = sequence_data.get('channel')
-    strip_frame_start = sequence_data.get('frame_start')
-
-    strips = sequence_editor.strips
-    sequence = sequence_editor.strips_all.get(strip_name, None)
-
-    if sequence is None:
-        if strip_type == "SCENE":
-            strip_scene = bpy.data.scenes.get(sequence_data.get("scene"))
-            sequence = strips.new_scene(
-                strip_name, strip_scene, strip_channel, strip_frame_start
-            )
-        elif strip_type == "MOVIE":
-            filepath = get_filepath(Path(sequence_data["filepath"]).name)
-            sequence = strips.new_movie(
-                strip_name, filepath, strip_channel, strip_frame_start
-            )
-        elif strip_type == "SOUND":
-            filepath = bpy.data.sounds[sequence_data["sound"]].filepath
-            sequence = strips.new_sound(
-                strip_name, filepath, strip_channel, strip_frame_start
-            )
-        elif strip_type == "IMAGE":
-            images_name = sequence_data.get("filenames")
-            filepath = get_filepath(images_name[0])
-            sequence = strips.new_image(
-                strip_name, filepath, strip_channel, strip_frame_start
-            )
-            # load other images
-            if len(images_name) > 1:
-                for img_idx in range(1, len(images_name)):
-                    sequence.elements.append((images_name[img_idx]))
-        else:
-            inputs = [
-                sequence_editor.strips_all.get(
-                    sequence_data.get(f"input_{i+1}", None)
-                )
-                for i in range(sequence_data["input_count"])
-            ]
-
-            effect_inputs = {f"input{i+1}": inp for i, inp in enumerate(inputs)}
-            sequence = strips.new_effect(
-                name=strip_name,
-                type=strip_type,
-                channel=strip_channel,
-                frame_start=strip_frame_start,
-                length=sequence_data["frame_final_end"] - strip_frame_start,
-                **effect_inputs,
-            )
-
-    loader = Loader()
-
-    loader.exclude_filter = ["filepath", "sound", "filenames", "fps"]
-    loader.load(sequence, sequence_data)
-    sequence.select = False
-
-
 class BlScene(ReplicatedDatablock):
     is_root = True
     use_delta = True
@@ -391,8 +292,6 @@ class BlScene(ReplicatedDatablock):
 
     @staticmethod
     def load(data: dict, datablock: object):
-        load_animation_data(data.get('animation_data'), datablock)
-
         # Load other meshes metadata
         loader = Loader()
         # 'collection' (the scene's master collection) is loaded manually
@@ -433,24 +332,10 @@ class BlScene(ReplicatedDatablock):
                     datablock.view_settings.curve_mapping.black_level = view_settings['curve_mapping']['black_level']
                     datablock.view_settings.curve_mapping.update()
 
-        # Sequencer
-        sequences = data.get('sequences')
-
-        if sequences:
-            # Create sequencer data
-            datablock.sequence_editor_create()
-            vse = datablock.sequence_editor
-
-            # Clear removed sequences
-            for seq in list(vse.strips_all):
-                if seq.name not in sequences:
-                    vse.strips.remove(seq)
-            # Load existing sequences
-            for seq_data in sequences.values():
-                load_sequence(seq_data, vse)
-        # If the sequence is no longer used, clear it
-        elif datablock.sequence_editor and not sequences:
-            datablock.sequence_editor_clear()
+        load_strips(data.get('sequences'), datablock)
+        # After the strips: Blender does not keep a driver for one that is not
+        # there.
+        load_animation_data(data.get('animation_data'), datablock)
 
         # Timeline markers
         markers = data.get('timeline_markers')
@@ -525,13 +410,9 @@ class BlScene(ReplicatedDatablock):
                 data['view_settings']['curve_mapping']['curves'] = scene_dumper.dump(
                     datablock.view_settings.curve_mapping.curves)
 
-        # Sequence
-        vse = datablock.sequence_editor
-        if vse:
-            dumped_sequences = {}
-            for seq in vse.strips_all:
-                dumped_sequences[seq.name] = dump_sequence(seq)
-            data['sequences'] = dumped_sequences
+        strips = dump_strips(datablock)
+        if strips:
+            data['sequences'] = strips
 
         # Timeline markers
         if datablock.timeline_markers:
@@ -554,20 +435,13 @@ class BlScene(ReplicatedDatablock):
 
         deps.extend(resolve_animation_dependencies(datablock))
 
-        # Sequences
-        vse = datablock.sequence_editor
-
-        if vse:
-            for sequence in vse.strips_all:
-                if sequence.type == 'MOVIE' and sequence.filepath:
-                    deps.append(Path(bpy.path.abspath(sequence.filepath)))
-                elif sequence.type == 'SOUND' and sequence.sound:
-                    deps.append(sequence.sound)
-                elif sequence.type == 'IMAGE':
-                    for elem in sequence.elements:
-                        sequence.append(
-                            Path(bpy.path.abspath(sequence.directory), elem.filename)
-                        )
+        editor = datablock.sequence_editor
+        for strip in editor.strips_all if editor else ():
+            deps.extend(Path(bpy.path.abspath(path))
+                        for path in strip_files(strip) if is_file(path))
+            for name in ('sound', 'font'):
+                if getattr(strip, name, None):
+                    deps.append(getattr(strip, name))
 
         return deps
 

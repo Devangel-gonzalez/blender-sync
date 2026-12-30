@@ -22,7 +22,7 @@ from ..utils import get_preferences
 from replication.protocol import ReplicatedDatablock
 from .dump_anything import Dumper, Loader, np_load_collection, np_dump_collection
 from .bl_material import dump_materials_slots, load_materials_slots
-from .bl_datablock import resolve_datablock_from_uuid
+from .bl_datablock import find_datablock, resolve_datablock_from_uuid
 from .bl_action import (
     dump_animation_data,
     load_animation_data,
@@ -49,6 +49,8 @@ SPLINE_POINT = [
     "radius",
 ]
 
+FONTS = ('font', 'font_bold', 'font_bold_italic', 'font_italic')
+
 CURVE_METADATA = [
     'align_x',
     'align_y',
@@ -67,10 +69,6 @@ CURVE_METADATA = [
     'family',
     'fill_mode',
     'follow_curve',
-    'font',
-    'font_bold',
-    'font_bold_italic',
-    'font_italic',
     'name',
     'offset',
     'offset_x',
@@ -155,6 +153,11 @@ class BlCurve(ReplicatedDatablock):
         loader = Loader()
         loader.load(datablock, data)
 
+        for name, uuid in data.get('font_uuids', {}).items():
+            font = find_datablock(uuid)
+            if font:
+                setattr(datablock, name, font)
+
         datablock.splines.clear()
 
         # load splines
@@ -226,6 +229,9 @@ class BlCurve(ReplicatedDatablock):
             data['type'] = 'SURFACE'
         elif isinstance(datablock, T.TextCurve):
             data['type'] = 'FONT'
+            data['font_uuids'] = {
+                name: getattr(getattr(datablock, name), 'uuid', None)
+                for name in FONTS}
         elif isinstance(datablock, T.Curve):
             data['type'] = 'CURVE'
 
@@ -245,11 +251,7 @@ class BlCurve(ReplicatedDatablock):
         curve = datablock
 
         if isinstance(curve, T.TextCurve):
-            deps.extend([
-                curve.font,
-                curve.font_bold,
-                curve.font_bold_italic,
-                curve.font_italic])
+            deps.extend(getattr(curve, name) for name in FONTS)
 
         for material in datablock.materials:
             if material:

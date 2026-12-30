@@ -1417,6 +1417,7 @@ def dumped_values(bpy, dump_anything, bl_mesh):
 def changed_images(bpy, bl_image, workdir):
     """Images are looked at on every change of the scene."""
     from multi_user import handlers
+    from multi_user.bl_types import bl_file
     from replication import porcelain
     from replication.constants import COMMITED, UP
     section("P5-05: imagenes")
@@ -1428,7 +1429,7 @@ def changed_images(bpy, bl_image, workdir):
     source.save()
     image = bpy.data.images.load(str(path))
     first = bl_image.BlImage.dump(image)
-    with Counter(bl_image, 'file_content_hash') as reads:
+    with Counter(bl_file, 'file_content_hash') as reads:
         bl_image.BlImage.dump(image)
     check(reads.calls == 0, "un archivo sin cambios no se vuelve a leer")
     content = bytearray(path.read_bytes())

@@ -98,7 +98,8 @@ def update_external_dependencies():
     the others are committed as soon as their settings or size differ.
     """
     global _external_turn
-    external_types = ['WindowsPath', 'PosixPath', 'Image']
+    external_types = ['WindowsPath', 'PosixPath', 'Image', 'Sound',
+                      'VectorFont']
     nodes_ids = [n.uuid for n in session.repository.graph.values() if n.data['type_id'] in external_types]
     _external_turn += 1
     for index, node_id in enumerate(nodes_ids):
@@ -380,9 +381,20 @@ def publish(datablocks, distant_uuids=()):
             _reshaped.add(datablock.uuid)
 
 
+def is_same_scene(node) -> bool:
+    """Whether the scene is as in its last commit.
+
+    A click that selects something already reports the scene, and committing it
+    looks for each file of its strips among all the datablocks."""
+    if not isinstance(node.instance, bpy.types.Scene):
+        return False
+    return session.repository.rdp.dump(
+        node.instance, stamp_uuid=node.uuid) == node.data
+
+
 def send(node) -> bool:
     """Commit and push a datablock. Whether it had changed."""
-    if node.state != UP:
+    if node.state != UP or is_same_scene(node):
         return False
     committed = False
     try:

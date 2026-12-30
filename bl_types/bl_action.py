@@ -18,6 +18,7 @@
 
 import copy
 import logging
+from contextlib import contextmanager
 
 import bpy
 from bpy_extras import anim_utils
@@ -68,6 +69,24 @@ def has_action(datablock):
     return (hasattr(datablock, 'animation_data')
             and datablock.animation_data
             and datablock.animation_data.action)
+
+
+@contextmanager
+def action_aside(datablock):
+    """Blender removes the curves of what is deleted, such as a node or a strip,
+    from the Action. The Action is another datablock and is not loaded after
+    this, so it is kept."""
+    data = datablock.animation_data
+    action = data.action if data else None
+    if action:
+        slot = data.action_slot
+        data.action = None
+    try:
+        yield
+    finally:
+        if action:
+            data.action = action
+            data.action_slot = slot
 
 
 def has_driver(datablock):

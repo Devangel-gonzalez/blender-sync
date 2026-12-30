@@ -30,6 +30,10 @@ a group that is in use; and the nodes with a list of items.
 P5b-03 (M-21, M-32): the objects parented to a bone or to vertices; and the
 drivers that read something that is not an object.
 
+P5b-04 (M-28, M-33): the files that textures, sounds, fonts and strips of the
+Video Sequencer use, with every form of path that Blender writes, also the ones
+of Windows; and the strips themselves.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -39,7 +43,9 @@ import shutil
 import sys
 import tempfile
 import traceback
-from pathlib import Path
+import wave
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 
 ADDON_SRC = Path(__file__).resolve().parent.parent
 PACKAGE_NAME = "multi_user"
@@ -82,7 +88,7 @@ def bootstrap():
 def purge(bpy):
     for name in ("objects", "meshes", "materials", "node_groups", "actions",
                  "images", "collections", "lights", "cameras", "armatures",
-                 "lattices"):
+                 "lattices", "sounds", "fonts", "speakers", "curves"):
         collection = getattr(bpy.data, name)
         for datablock in list(collection):
             collection.remove(datablock)
@@ -106,7 +112,8 @@ class Host:
         graph = self.repository.graph
         for node in graph.values():
             # An undo gives other datablocks, with the same uuid.
-            node.instance = self.repository.rdp.resolve(node.data)
+            if not isinstance(node.instance, Path):
+                node.instance = self.repository.rdp.resolve(node.data)
         pending = [
             node.uuid if node else porcelain.add(self.repository, datablock)
             for datablock in datablocks
@@ -229,7 +236,7 @@ class Client:
         self.settle()
 
 
-def journey(bpy, label, build, edits, describe):
+def journey(bpy, label, build, edits, describe, after_host=None):
     """Compare a Client with the Host after joining and after each edit."""
     purge(bpy)
     host = Host()
@@ -244,6 +251,8 @@ def journey(bpy, label, build, edits, describe):
         bpy.context.view_layer.update()
         sent.append(host.send(datablocks))
         expected.append(describe())
+    if after_host:
+        after_host()
     for order in ORDERS if edits else ORDERS[:1]:
         purge(bpy)
         client = None
@@ -1424,6 +1433,536 @@ def late_drivers(bpy):
           == found, "una sesion guardada antes se carga por nombre")
 
 
+# --------------------------------------------------------------------------- #
+# P5b-04
+# --------------------------------------------------------------------------- #
+
+class Folder:
+    """A .blend with files next to it, in its folders and out of them. The cache
+    of the Client is another folder."""
+
+    def __init__(self, bpy):
+        from multi_user import cache
+        self.bpy = bpy
+        self.root = Path(tempfile.mkdtemp(prefix="mu_f5b_files_"))
+        self.host, self.client = self.root / "host", self.root / "client"
+        self.project = self.root / "proyecto"
+        for path in (self.host, self.client, self.project / "cerca" / "mas",
+                     self.root / "fuera"):
+            path.mkdir(parents=True)
+        self.cache, self.peer_cache_dir = cache, cache.peer_cache_dir
+        self.use(self.host)
+        purge(bpy)
+        bpy.ops.wm.save_as_mainfile(filepath=str(self.project / "a.blend"))
+
+    def use(self, folder):
+        self.cache.peer_cache_dir = lambda create=True: folder
+
+    def leave_host(self):
+        """From now on, nothing of the Host can be read."""
+        shutil.rmtree(self.project / "cerca", ignore_errors=True)
+        shutil.rmtree(self.root / "fuera", ignore_errors=True)
+        shutil.rmtree(self.host, ignore_errors=True)
+        self.use(self.client)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.cache.peer_cache_dir = self.peer_cache_dir
+        purge(self.bpy)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def image(self, name, value) -> Path:
+        image = self.bpy.data.images.new("x", 8, 8)
+        image.pixels = [value] * 256
+        image.filepath_raw = str(self.project / name)
+        image.file_format = 'PNG'
+        image.save()
+        self.bpy.data.images.remove(image)
+        return self.project / name
+
+    def sound(self, name, frames) -> Path:
+        path = self.project / name
+        with wave.open(str(path), "wb") as file:
+            file.setnchannels(1)
+            file.setsampwidth(2)
+            file.setframerate(8000)
+            file.writeframes(bytes(range(100)) * (frames * 8000 // 24 // 50))
+        return path
+
+    def font(self, name) -> Path:
+        fonts = Path(self.bpy.utils.system_resource('DATAFILES', path="fonts"))
+        smallest = min(fonts.glob("*.woff2"),
+                       key=lambda path: path.stat().st_size)
+        return Path(shutil.copy(smallest, self.project / name))
+
+    def movie(self, name) -> Path:
+        scene = self.bpy.data.scenes.new("pelicula")
+        scene.sequence_editor_create().strips.new_effect(
+            name="color", type='COLOR', channel=1, frame_start=1, length=8)
+        scene.frame_end = 8
+        render = scene.render
+        render.resolution_x = render.resolution_y = 32
+        render.image_settings.media_type = 'VIDEO'
+        render.image_settings.file_format = 'FFMPEG'
+        render.ffmpeg.format, render.ffmpeg.codec = 'MPEG4', 'MPEG4'
+        render.use_file_extension = False
+        render.filepath = str(self.project / name)
+        self.bpy.ops.render.render(animation=True, scene=scene.name)
+        self.bpy.data.scenes.remove(scene)
+        return self.project / name
+
+
+def content(bpy, filepath):
+    """What a datablock reads, and never mind where."""
+    path = Path(bpy.path.abspath(filepath))
+    return hash(path.read_bytes()) if filepath and path.is_file() else None
+
+
+def describe_files(bpy, folder) -> dict:
+    found = {}
+    for name in ("images", "sounds", "fonts"):
+        for item in getattr(bpy.data, name):
+            if item.filepath == "<builtin>" or getattr(
+                    item, "type", None) == 'RENDER_RESULT':
+                continue
+            # Blender names a font by what is written in its file.
+            label = "fuente" if name == "fonts" else item.name
+            found[label] = (
+                item.packed_file.size if name == "images" and item.packed_file
+                else content(bpy, item.filepath))
+            if name == "images":
+                found[f"{label}, pixeles"] = tuple(item.size), item.source
+    for speaker in bpy.data.speakers:
+        found[speaker.name] = plain(speaker.sound)
+    for curve in bpy.data.curves:
+        found[curve.name] = [
+            content(bpy, font.filepath) for font in (
+                curve.font, curve.font_bold, curve.font_italic)]
+    if folder.cache.peer_cache_dir() == folder.client:
+        found["fuera de su cache"] = [
+            item.filepath for name in ("images", "sounds", "fonts")
+            for item in getattr(bpy.data, name)
+            if item.filepath not in ("", "<builtin>")
+            and Path(item.filepath).parent != folder.client]
+    else:
+        found["fuera de su cache"] = []
+    return found
+
+
+WINDOWS_PATHS = (
+    "foto.png", "//foto.png", "//cerca\\foto.png", "//cerca\\mas\\foto.png",
+    "//..\\fuera\\foto.png", "C:\\proyecto\\foto.png",
+    "\\\\servidor\\carpeta\\foto.png", "//cerca/foto.png")
+
+
+def paths(bpy):
+    """AC-F5B-10: the paths of Windows, also checked in the other systems."""
+    from multi_user.bl_types.bl_file import BlFile, cached_name, file_name
+    from multi_user.bl_types.bl_image import BlImage
+    from multi_user.bl_types.sequencer import dump_strips
+    section("P5b-04: rutas")
+    check({file_name(path) for path in WINDOWS_PATHS} == {"foto.png"},
+          "el nombre del fichero sale de cualquier forma de ruta")
+    check(PureWindowsPath("//cerca\\foto.png").name == "",
+          "Python, en Windows, no lo encuentra en una ruta relativa")
+    purge(bpy)
+    image = bpy.data.images.new("foto", 8, 8)
+    image.source = 'FILE'
+    names = set()
+    for path in WINDOWS_PATHS:
+        image.filepath_raw = path
+        names.add(BlImage.dump(image)["filename"])
+        names.add(cached_name(path))
+    check(names == {"foto.png"}, "la textura envia el nombre")
+    editor = bpy.context.scene.sequence_editor_create()
+    strip = editor.strips.new_image("tira", "foto.png", 1, 1)
+    names = set()
+    for path in ("//", "//cerca\\", "//cerca/", "C:\\proyecto\\"):
+        strip.directory = path
+        names.update(dump_strips(bpy.context.scene)["tira"]["files"])
+    check(names == {"foto.png"}, "la tira de imagenes, tambien")
+    bpy.context.scene.sequence_editor_clear()
+
+    with Folder(bpy) as folder:
+        path = folder.image("cerca/foto.png", 0.5)
+        data = BlFile.dump(path)
+        check(BlFile.construct(data) == folder.host / cached_name(str(path)),
+              "el fichero se guarda con el nombre que buscara quien lo usa")
+        folder.image("cerca/foto.png", 0.7)
+        check(BlFile.needs_update(path, data),
+              "un fichero cambiado con el mismo tamano se vuelve a enviar")
+        path.unlink()
+        check(not BlFile.needs_update(path, data),
+              "un fichero que desaparece no detiene al Host")
+
+
+def files(bpy):
+    """AC-F5B-10 and 15: wherever the file is, the Client reads its own copy."""
+    with Folder(bpy) as folder:
+        def image(name, path, source='FILE'):
+            material = bpy.data.materials["m"]
+            image = bpy.data.images.load(path)
+            image.name, image.source = name, source
+            material.node_tree.nodes.new("ShaderNodeTexImage").image = image
+            return image
+
+        def speaker(name, path):
+            data = bpy.data.speakers.new(name)
+            data.sound = bpy.data.sounds.load(path)
+            obj = bpy.data.objects.new(name, data)
+            bpy.context.scene.collection.objects.link(obj)
+            return obj
+
+        def text(name, **fonts):
+            curve = bpy.data.curves.new(name, 'FONT')
+            for key, font in fonts.items():
+                setattr(curve, key, font)
+            obj = bpy.data.objects.new(name, curve)
+            bpy.context.scene.collection.objects.link(obj)
+            return obj
+
+        used = []
+
+        def build():
+            forms = ("//junto.png", "//cerca/foto.png", "//cerca/mas/foto.png",
+                     "//../fuera/foto.png")
+            obj = cube(bpy, "cubo")
+            material = bpy.data.materials.new("m")
+            material.use_nodes = True
+            obj.data.materials.append(material)
+            for number, path in enumerate(forms):
+                folder.image(path[2:], number / 5)
+                image(path, path)
+            absolute = folder.image("cerca/absoluta.png", 0.9)
+            image("absoluta", str(absolute))
+            image("empaquetada", str(absolute)).pack()
+            folder.movie("cerca/peli.mp4")
+            image("peli", "//cerca/peli.mp4", 'MOVIE')
+            folder.sound("cerca/voz.wav", 24)
+            folder.font("cerca/letra.woff2")
+            font = bpy.data.fonts.load("//cerca/letra.woff2")
+            packed = speaker("altavoz lleno", "//cerca/voz.wav")
+            packed.data.sound.name = "lleno"
+            packed.data.sound.pack()
+            used[:] = [obj, speaker("altavoz", "//cerca/voz.wav"), packed,
+                       text("texto", font=font, font_italic=font)]
+            return used
+
+        def edited():
+            folder.image("cerca/foto.png", 0.1)
+            bpy.data.images["//cerca/foto.png"].reload()
+
+        def packed_font():
+            font = bpy.data.fonts.load("//cerca/letra.woff2")
+            font.pack()
+            used.append(text("texto nuevo", font=font))
+            return used
+
+        def kept():
+            check(bpy.data.sounds["lleno"].packed_file is not None
+                  and all(font.packed_file for font in bpy.data.fonts
+                          if bpy.data.curves["texto nuevo"].font == font),
+                  "en el Host, lo empaquetado sigue empaquetado")
+            folder.leave_host()
+
+        journey(bpy, "ficheros", build,
+                [("textura editada fuera de Blender", edited),
+                 ("fuente empaquetada", packed_font)],
+                lambda: describe_files(bpy, folder), kept)
+
+
+def missing_files(bpy):
+    """AC-F5B-11 and 15: a missing file stops nobody, and it can be found
+    during the session."""
+    import inspect
+    from multi_user import handlers
+    from multi_user.bl_types.bl_font import BlFont
+    from multi_user.bl_types.bl_sound import BlSound
+    source = inspect.getsource(handlers.update_external_dependencies)
+    check("'Sound'" in source and "'VectorFont'" in source,
+          "el Host revisa sonidos y fuentes en cada cambio, como las texturas")
+    with Folder(bpy) as folder:
+        def build():
+            folder.image("foto.png", 0.4)
+            folder.sound("voz.wav", 24)
+            folder.font("letra.woff2")
+            obj = cube(bpy, "cubo")
+            material = bpy.data.materials.new("m")
+            material.use_nodes = True
+            obj.data.materials.append(material)
+            image = bpy.data.images.load("//foto.png")
+            material.node_tree.nodes.new("ShaderNodeTexImage").image = image
+            speaker = bpy.data.speakers.new("altavoz")
+            speaker.sound = bpy.data.sounds.load("//voz.wav")
+            curve = bpy.data.curves.new("texto", 'FONT')
+            curve.font = bpy.data.fonts.load("//letra.woff2")
+            objects = [obj, *(
+                bpy.data.objects.new(data.name, data)
+                for data in (speaker, curve))]
+            for item in objects[1:]:
+                bpy.context.scene.collection.objects.link(item)
+            for name in ("foto.png", "voz.wav", "letra.woff2"):
+                shutil.move(folder.project / name, folder.root / "fuera")
+            image.reload()
+            return objects
+
+        def find():
+            lost = [(kind, item, kind.dump(item)) for kind, items in (
+                (BlSound, bpy.data.sounds), (BlFont, bpy.data.fonts))
+                for item in items]
+            check(not any(kind.needs_update(item, data)
+                          for kind, item, data in lost),
+                  "lo que sigue perdido no se vuelve a enviar")
+            bpy.ops.file.find_missing_files(directory=str(folder.root))
+            check(all(content(bpy, item.filepath) for name in (
+                "images", "sounds", "fonts") for item in getattr(
+                    bpy.data, name) if item.filepath != "<builtin>"),
+                  "Find Missing Files los encuentra en el Host")
+            check(all(kind.needs_update(item, data)
+                      for kind, item, data in lost
+                      if item.filepath != "<builtin>"),
+                  "y el Host envia el sonido y la fuente")
+
+        def describe():
+            found = describe_files(bpy, folder)
+            # Where Blender looks for a file that is not there.
+            found.pop("fuera de su cache")
+            return {key: value for key, value in found.items()
+                    if key != "foto.png, pixeles"
+                    and not (key == "fuente" and value is None)}
+
+        journey(bpy, "perdidos", build, [("encontrarlos", find)], describe,
+                folder.leave_host)
+
+
+def strips(bpy):
+    """AC-F5B-15: the strips of the Video Sequencer."""
+    from multi_user import handlers
+    from multi_user.bl_types import sequencer
+    from multi_user.bl_types.bl_scene import BlScene
+    from multi_user.bl_types.bl_sound import BlSound
+    from replication import porcelain
+    from replication.constants import UP
+    from replication.interface import session
+    section("P5b-04: tiras del editor de video")
+    with Folder(bpy) as folder:
+        host = bpy.context.scene
+        editor = host.sequence_editor_create()
+        folder.sound("cerca/voz.wav", 48)
+        folder.movie("cerca/peli.mp4")
+        for number in (1, 2, 3):
+            folder.image(f"cerca/f{number}.png", number / 5)
+        folder.font("cerca/letra.woff2")
+
+        def strip(name):
+            return editor.strips_all[name]
+
+        def client_scene():
+            scene = bpy.data.scenes.new("cliente")
+            scene.render.fps = host.render.fps
+            return scene
+
+        def send(order=1) -> dict:
+            """What the Client gets, with what each strip uses in its cache."""
+            for item in (*bpy.data.sounds, *bpy.data.fonts):
+                if not item.uuid:
+                    item.uuid = f"uuid de {item.name}"
+            for path in BlScene.resolve_deps(host):
+                if isinstance(path, Path):
+                    shutil.copy(path, folder.client / sequencer.cached_name(
+                        str(path)))
+            data = pickle.loads(pickle.dumps(sequencer.dump_strips(host)))
+            return dict(list(data.items())[::order])
+
+        def receive(data, scene):
+            get_filepath = sequencer.get_filepath
+            sequencer.get_filepath = lambda name: str(folder.client / name)
+            try:
+                sequencer.load_strips(data, scene)
+            finally:
+                sequencer.get_filepath = get_filepath
+
+        def describe(scene) -> dict:
+            found = sequencer.dump_strips(scene)
+            for data in found.values():
+                data.pop("content_end", None)
+            return {f"{name}, {key}": plain(value) if not isinstance(
+                        value, dict) else {
+                            k: plain(v) for k, v in value.items()}
+                    for name, data in found.items()
+                    for key, value in data.items()}
+
+        def build():
+            new = editor.strips
+            new.new_sound("a", "//cerca/voz.wav", 1, 1)
+            new.new_sound("b", "//cerca/voz.wav", 1, 100).volume = 0.3
+            movie = new.new_movie("peli", "//cerca/peli.mp4", 2, 1)
+            movie.transform.scale_x, movie.crop.min_x = 0.5, 3
+            photos = new.new_image("fotos", "//cerca/f1.png", 3, 1)
+            photos.elements.append("f2.png")
+            photos.right_handle = 20
+            text = new.new_effect(name="texto", type='TEXT', channel=4,
+                                  frame_start=5, length=40)
+            text.text = "hola"
+            text.font = bpy.data.fonts.load("//cerca/letra.woff2")
+            color = new.new_effect(name="color", type='COLOR', channel=5,
+                                   frame_start=5, length=40)
+            color.color = (1, 0, 0.5)
+            new.new_effect(name="0 cruce", type='CROSS', channel=6,
+                           frame_start=1, length=1, input1=text, input2=color)
+            meta = new.new_meta("0 meta", 7, 200)
+            meta.strips.new_sound("dentro", "//cerca/voz.wav", 1, 200)
+
+        def swap():
+            strip("b").content_start = 400
+            strip("a").content_start = 100
+            strip("b").content_start = 1
+
+        def trim():
+            strip("peli").right_handle = 5
+            strip("a").left_handle = 110
+            strip("fotos").channel = 12
+
+        def photos():
+            strip("fotos").elements.append("f3.png")
+
+        def change_font():
+            strip("texto").font = None
+
+        edits = [
+            ("entrar", build), ("intercambiar dos tiras", swap),
+            ("recortar y cambiar de canal", trim),
+            ("recortar lo que usa un efecto",
+             lambda: setattr(strip("texto"), "right_handle", 30)),
+            ("otra foto", photos), ("la fuente de siempre", change_font),
+            ("mover una meta",
+             lambda: setattr(strip("0 meta"), "content_start", 230)),
+            ("cambiar nombre", lambda: setattr(strip("b"), "name", "c")),
+            ("quitar una tira y su efecto",
+             lambda: editor.strips.remove(strip("texto"))),
+            ("quitar una meta",
+             lambda: editor.strips.remove(strip("0 meta")))]
+        clients = {1: client_scene(), -1: client_scene()}
+        for label, edit in edits:
+            edit()
+            sent = [send(order) for order in clients]
+            wanted = describe(host)
+            for (order, scene), data in zip(clients.items(), sent):
+                receive(data, scene)
+                got = describe(scene)
+                for key in [key for key in wanted.keys() | got.keys()
+                            if wanted.get(key) != got.get(key)][:4]:
+                    print(f"       {key}:\n         Host    "
+                          f"{wanted.get(key)}\n         Cliente "
+                          f"{got.get(key)}")
+                check(wanted == got, f"tiras: {label}"
+                      f"{', al reves' if order == -1 else ''}")
+        scene = clients[1]
+        check(all(Path(path).parent == folder.client
+                  for item in scene.sequence_editor.strips_all
+                  for path in sequencer.strip_files(item)),
+              "las tiras del Cliente leen de su cache")
+
+        # An Action is another datablock: rebuilding a strip leaves it alone.
+        client = scene.sequence_editor.strips_all["fotos"]
+        client.blend_alpha = 0.5
+        client.keyframe_insert("blend_alpha", frame=1)
+        photos()
+        receive(send(), scene)
+        curves = [
+            curve.data_path for layer in scene.animation_data.action.layers
+            for item in layer.strips for bag in item.channelbags
+            for curve in bag.fcurves]
+        check(curves == ['sequence_editor.strips_all["fotos"].blend_alpha'],
+              "volver a crear una tira no quita sus keyframes")
+
+        # A click reports the scene: its files are not looked for each time.
+        peer = Host()
+        peer.send([host])
+        node = peer.repository.get_node_by_datablock(host)
+        find, looked = peer.repository.get_node_by_datablock, []
+        peer.repository.get_node_by_datablock = (
+            lambda datablock: looked.append(datablock) or find(datablock))
+
+        def sent_after(edit) -> bool:
+            edit()
+            for item in peer.repository.graph.values():
+                item.state = UP
+            return handlers.send(node)
+
+        real, push = session.repository, porcelain.push
+        session.repository = peer.repository
+        porcelain.push = lambda *args: None
+        try:
+            check(not sent_after(lambda: None) and not looked,
+                  "sin cambios en la escena, no se buscan sus ficheros")
+            check(sent_after(lambda: setattr(host, "frame_end", 77))
+                  and looked, "si cambia algo de ella, se envia")
+            check(sent_after(lambda: folder.image("cerca/f1.png", 0.9)),
+                  "y si se edita la foto de una tira, tambien")
+        finally:
+            session.repository, porcelain.push = real, push
+
+        # A type that cannot be created does not stop the others.
+        data = send()
+        data["rara"] = dict(data["a"], name="rara", type='MASK')
+        data["huerfana"] = dict(data["a"], name="huerfana", meta="no existe")
+        alone = client_scene()
+        receive(data, alone)
+        check(set(alone.sequence_editor.strips_all.keys())
+              == set(host.sequence_editor.strips_all.keys()),
+              "una tira que no se puede crear no impide las demas")
+
+        # Missing when the Client joined, and found later.
+        host.sequence_editor_clear()
+        editor = host.sequence_editor_create()
+        editor.strips.new_sound("voz", "//cerca/voz.wav", 1, 1)
+        editor.strips.new_movie("peli", "//cerca/peli.mp4", 2, 1)
+        data, late = send(), client_scene()
+        gone = pickle.loads(pickle.dumps(data))
+        gone["peli"]["files"] = ["perdida.mp4"]
+        sound = strip("voz").sound
+        path, sound.filepath = sound.filepath, "//no esta.wav"
+        lost = bpy.data.sounds.load("//no esta.wav")
+        lost.uuid = "perdido"
+        gone["voz"]["uses"]["sound"] = "perdido"
+        receive(gone, late)
+        spans = [(item.left_handle, item.right_handle)
+                 for item in late.sequence_editor.strips_all]
+        check(spans == [(item.left_handle, item.right_handle)
+                        for item in host.sequence_editor.strips_all],
+              "sin su fichero, una tira ocupa lo mismo")
+        check([item.content_duration
+               for item in late.sequence_editor.strips_all] == [1, 1],
+              "y sigue siendo de un fotograma, para leerla despues")
+        data["voz"]["uses"]["sound"] = "perdido"
+        user = SimpleNamespace(instance=late, data={"sequences": data})
+        session.repository = SimpleNamespace(graph=SimpleNamespace(
+            get=lambda uuid: None, get_parents=lambda uuid: [user]))
+        name = sequencer.cached_name(path)
+        shutil.copy(folder.project / "cerca" / "voz.wav", folder.client / name)
+        folder.use(folder.client)
+        BlSound.load({"uuid": "perdido", "name": "voz", "filename": name}, lost)
+        folder.use(folder.host)
+        session.repository = None
+        lengths = [item.content_duration
+                   for item in late.sequence_editor.strips_all]
+        check(lengths == [item.content_duration
+                          for item in host.sequence_editor.strips_all]
+              and min(lengths) > 1, "cuando aparece, se lee entera")
+
+        receive({}, late)
+        check(late.sequence_editor is None, "y se quitan todas")
+        check(BlSound.dump(sound)["filename"] == "no esta.wav",
+              "un sonido perdido viaja con su nombre")
+        for scene in list(bpy.data.scenes):
+            if scene != host:
+                bpy.data.scenes.remove(scene)
+        host.sequence_editor_clear()
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1432,7 +1971,8 @@ def main():
 
     for test in (modifier_values, old_groups, modifier_edits, nested_groups,
                  panels, item_lists, missing_pieces, animated_groups, parents,
-                 parent_order, drivers, late_drivers):
+                 parent_order, drivers, late_drivers, paths, files,
+                 missing_files, strips):
         try:
             test(bpy)
         except Exception:

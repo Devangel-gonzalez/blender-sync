@@ -266,17 +266,18 @@ def test_generated_hash(bpy, cache, peer):
           f"AC-F4-03: generated queda como <sha256>.png propio (got {deps})")
 
 
-def test_ensure_unpacked_hash(bpy, cache, peer, tmp):
-    section("AC-F4-03: ensure_unpacked (font/sound) con nombre por hash")
-    from multi_user.bl_types.bl_file import ensure_unpacked
+def test_packed_source_hash(bpy, cache, peer, tmp):
+    section("AC-F4-03: fichero de un sonido o fuente empaquetados, por hash")
+    from multi_user.bl_types.bl_file import source_file
     png = make_png(bpy, tmp, "UnpackHash")
     img = bpy.data.images.load(str(png))
     img.pack()
-    ensure_unpacked(img)
-    p = Path(img.filepath)
-    check(img.packed_file is None and p.is_file()
+    p = Path(source_file(img))
+    check(img.packed_file is not None and img.filepath == str(png)
+          and p.is_file()
           and len(p.name.split('.')[0]) == 64 and p.parent == peer,
-          f"AC-F4-03: unpack atómico con nombre por hash (got {p})")
+          f"AC-F4-03: copia atómica con nombre por hash, y en el Host sigue "
+          f"empaquetado (got {p})")
 
 
 def test_close_wiring():
@@ -404,7 +405,7 @@ def main():
         test_abandoned_reported(cache, base)
         test_image_external_hash(bpy, cache, peer, tmp)
         test_generated_hash(bpy, cache, peer)
-        test_ensure_unpacked_hash(bpy, cache, peer, tmp)
+        test_packed_source_hash(bpy, cache, peer, tmp)
         test_close_wiring()
         test_pair_lives_until_exit(cache, peer)
         test_retry_pending(cache, peer, tmp)

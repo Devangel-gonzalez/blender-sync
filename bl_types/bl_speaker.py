@@ -21,7 +21,7 @@ from replication.protocol import ReplicatedDatablock
 
 from .bl_action import (dump_animation_data, load_animation_data,
                         resolve_animation_dependencies)
-from .bl_datablock import resolve_datablock_from_uuid
+from .bl_datablock import find_datablock, resolve_datablock_from_uuid
 from .dump_anything import Dumper, Loader
 
 
@@ -37,6 +37,7 @@ class BlSpeaker(ReplicatedDatablock):
     def load(data: dict, datablock: object):
         loader = Loader()
         loader.load(datablock, data)
+        datablock.sound = find_datablock(data.get('sound_uuid'))
         load_animation_data(data.get('animation_data'), datablock)
 
     @staticmethod
@@ -52,7 +53,6 @@ class BlSpeaker(ReplicatedDatablock):
             'volume',
             'name',
             'pitch',
-            'sound',
             'volume_min',
             'volume_max',
             'attenuation',
@@ -65,6 +65,7 @@ class BlSpeaker(ReplicatedDatablock):
 
         data = dumper.dump(datablock)
         data['animation_data'] = dump_animation_data(datablock)
+        data['sound_uuid'] = getattr(datablock.sound, 'uuid', None)
         return data
 
     @staticmethod

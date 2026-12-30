@@ -15,7 +15,6 @@
 #
 # ##### END GPL LICENSE BLOCK #####
 
-from functools import lru_cache
 from pathlib import Path
 
 import bpy
@@ -24,9 +23,8 @@ import logging
 from deepdiff import Delta
 from replication.protocol import ReplicatedDatablock
 from .dump_anything import Dumper, Loader
-from .bl_file import get_filepath
+from .bl_file import file_hash, file_name, get_filepath
 from .bl_datablock import resolve_datablock_from_uuid
-from replication.adoption import file_content_hash
 from .unchanged import changes
 
 from .. import cache
@@ -52,14 +50,6 @@ format_to_ext = {
 }
 
 
-@lru_cache(maxsize=1024)
-def _file_hash(path: Path, modified: int, size: int) -> str:
-    """Hash of a file, read again only once its date or size change.
-
-    Every image is dumped each time something changes in the scene."""
-    return file_content_hash(path.read_bytes())
-
-
 def _dump_settings(image: bpy.types.Image) -> dict:
     """Everything sent about an image, except its content."""
     dumper = Dumper()
@@ -70,7 +60,7 @@ def _dump_settings(image: bpy.types.Image) -> dict:
         'size',
         'alpha_mode']
     return {
-        "filename": Path(image.filepath).name,
+        "filename": file_name(image.filepath),
         **dumper.dump(image),
         'colorspace': image.colorspace_settings.name,
     }
@@ -144,11 +134,9 @@ class BlImage(ReplicatedDatablock):
         if datablock.packed_file:
             data['packed'] = datablock.packed_file.data
         else:
-            p = Path(bpy.path.abspath(datablock.filepath))
-            if p.is_file():
-                stat = p.stat()
-                data['file_hash'] = _file_hash(
-                    p, stat.st_mtime_ns, stat.st_size)
+            content = file_hash(bpy.path.abspath(datablock.filepath))
+            if content:
+                data['file_hash'] = content
 
         return data
 
