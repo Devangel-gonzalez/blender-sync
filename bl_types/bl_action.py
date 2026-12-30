@@ -613,27 +613,24 @@ class BlAction(ReplicatedDatablock):
 
     @staticmethod
     def load(data: dict, datablock: object):
-        # Clearing the slots first and rebuilding them second means an incoming
-        # dump that carries no curve erases every keyframe the local action
-        # already had, and the peer receiving it cannot get them back. Counting
-        # curves rather than slots matters: a payload with a slot whose
-        # "fcurves" list is empty passes a slot-presence check and still wipes
-        # the action, without logging anything.
+        # A payload without slots does not say what the action holds, so it is
+        # not a reason to erase what is here. One whose slots have no curve
+        # does: the Host has deleted all the keyframes.
         incoming_slots = data.get('slots') or {}
         incoming_curves = sum(
             len(slot.get('fcurves') or []) for slot in incoming_slots.values())
 
-        if incoming_curves == 0:
+        if not incoming_slots:
             local_curves = count_action_curves(datablock)
             if local_curves:
                 logging.warning(
                     f"Action '{getattr(datablock, 'name', datablock)}' received "
-                    f"0 curves but already holds {local_curves}; keeping the "
-                    f"existing keyframes instead of wiping them")
+                    f"no slots but already holds {local_curves} curves; keeping "
+                    f"the existing keyframes instead of wiping them")
                 return
 
         # Counted so a reload that silently loses data says so. The guard above
-        # only catches a payload carrying no curves at all; a partial one still
+        # only catches a payload carrying no slots at all; any other one still
         # wipes whatever it does not carry, and the viewer then sees every
         # keyframe vanish.
         keys_before = count_action_keyframes(datablock)

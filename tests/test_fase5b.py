@@ -41,6 +41,8 @@ P5b-06: what is edited while the Host plays, the scene that the Client is left
 in when it joins, what it has selected after an undo in the Host, and how it
 applies what arrives.
 
+P5b-07: an undo in the Client, and deleting all the keyframes of something.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -2653,6 +2655,102 @@ def apply_delay(bpy):
         check(len(errors) == 2, "otro dato que falla se escribe tambien")
 
 
+# --------------------------------------------------------------------------- #
+# P5b-07
+# --------------------------------------------------------------------------- #
+
+def undo_in_client(bpy):
+    """The undo history of Blender ignores what arrives from the Host."""
+    from unittest import mock
+    from multi_user import handlers, live_sync
+    from replication.constants import STATE_ACTIVE, STATE_INITIAL
+    section("P5b-07: Ctrl+Z en el Cliente")
+    purge(bpy)
+    session, applier = handlers.session, live_sync.engine.object_applier
+    push = bpy.ops.ed.undo_push
+
+    def keys(name="llega"):
+        action = bpy.data.objects[name].animation_data.action
+        return [point.co.x for point in action.layers[0].strips[0]
+                .channelbags[0].fcurves[0].keyframe_points]
+
+    def live(action):
+        applier.apply({"action": action, "object_uuid": "u llega", "frame": 7,
+                       "location": [1, 2, 3], "rotation_mode": "XYZ",
+                       "rotation": [0, 0, 0], "scale": [1, 1, 1]})
+
+    try:
+        cube(bpy, "llega").uuid = "u llega"
+        cube(bpy, "suyo")
+        push(message="inicio")
+        bpy.data.objects["suyo"].location.x = 3
+        push(message="mueve")
+        with mock.patch.multiple(
+                session, _state=STATE_ACTIVE, repository=Host().repository), \
+                mock.patch.object(live_sync, "is_host", lambda: False), \
+                mock.patch.object(handlers, "sanitize_deps_graph"):
+            # Not in the history, as all that arrives.
+            bpy.data.objects["llega"].keyframe_insert("location", frame=5)
+            live("start")
+            live("update")
+            check(keys() == [5, 7], f"hay un keyframe temporal: {keys()}")
+            for step in ("undo", "undo", "redo", "undo", "redo", "redo"):
+                if getattr(bpy.ops.ed, step).poll():
+                    getattr(bpy.ops.ed, step)()
+                live("update")
+            applier.cleanup()
+            check(keys() == [5], f"lo que llego sigue ahi: {keys()}")
+            check(bpy.data.objects["suyo"].location.x == 3,
+                  "y no se deshace nada")
+
+        for host, state in ((True, STATE_ACTIVE), (False, STATE_INITIAL)):
+            with mock.patch.multiple(session, _state=state), \
+                    mock.patch.object(live_sync, "is_host", lambda: host), \
+                    mock.patch.object(applier, "cleanup") as cleanup:
+                handlers.keep_received(None)
+                check(not cleanup.called, "en el Host se deshace como siempre"
+                      if host else "y sin sesion tambien")
+    finally:
+        applier.cleanup()
+        purge(bpy)
+
+
+def all_keys_deleted(bpy):
+    """The Host deletes the last keyframe of an Action."""
+    from multi_user.bl_types.bl_action import BlAction, count_action_keyframes
+    section("P5b-07: borrar todos los keyframes")
+    purge(bpy)
+    try:
+        host, client = cube(bpy, "host"), cube(bpy, "cliente")
+        for frame in (1, 10):
+            host.keyframe_insert("location", frame=frame)
+        action = host.animation_data.action
+        full = BlAction.dump(action)
+        client.animation_data_create()
+        received = bpy.data.actions.new("llega")
+        BlAction.load(full, received)
+        client.animation_data.action = received
+        client.animation_data.action_slot = received.slots[0]
+        check(count_action_keyframes(received) == 6, "llegan los 6")
+
+        curves = action.layers[0].strips[0].channelbags[0].fcurves
+        for curve in list(curves):
+            curves.remove(curve)
+        BlAction.load(BlAction.dump(action), received)
+        check(count_action_keyframes(received) == 0, "y se borran los 6")
+        check(client.animation_data.action == received
+              and client.animation_data.action_slot == received.slots[0],
+              "sin soltar la Action ni su slot")
+
+        BlAction.load(full, received)
+        check(count_action_keyframes(received) == 6, "si vuelven, tambien")
+        BlAction.load(dict(full, slots={}), received)
+        check(count_action_keyframes(received) == 6,
+              "un dato sin slots no borra nada")
+    finally:
+        purge(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -2664,7 +2762,8 @@ def main():
                  parent_order, drivers, late_drivers, paths, files,
                  missing_files, strips, scenes, scenes_in_session,
                  rigs_elsewhere, boneless, undone_copy, package,
-                 played_edits, entering, selection_after_undo, apply_delay):
+                 played_edits, entering, selection_after_undo, apply_delay,
+                 undo_in_client, all_keys_deleted):
         try:
             test(bpy)
         except Exception:

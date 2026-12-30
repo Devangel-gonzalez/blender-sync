@@ -712,6 +712,22 @@ def defer_edits(uuids, of_selected=False):
 
 
 @persistent
+def keep_received(*_):
+    """An undo in a Client goes back to a step that is the same as now.
+
+    The history of Blender does not know what arrives from the Host. Going back
+    in it would lose that, and leave what it keeps pointing at datablocks that
+    are no longer there, which crashes Blender."""
+    if (session and session.state == STATE_ACTIVE
+            and not live_sync.is_host()):
+        # The temporary keyframes come back with the next live update
+        live_sync.engine.applier.cleanup()
+        live_sync.engine.object_applier.cleanup()
+        for _ in range(2):
+            bpy.ops.ed.undo_push(message="Multiuser")
+
+
+@persistent
 def forget_played(*_):
     global _every_frame
     _every_frame = None
@@ -846,7 +862,9 @@ def update_client_frame(scene):
 
 def register():
     bpy.app.handlers.undo_pre.append(keep_shown_scene)
+    bpy.app.handlers.undo_pre.append(keep_received)
     bpy.app.handlers.redo_pre.append(keep_shown_scene)
+    bpy.app.handlers.redo_pre.append(keep_received)
     bpy.app.handlers.undo_post.append(resolve_deps_graph)
     bpy.app.handlers.redo_post.append(resolve_deps_graph)
 
@@ -859,7 +877,9 @@ def register():
 
 def unregister():
     bpy.app.handlers.undo_pre.remove(keep_shown_scene)
+    bpy.app.handlers.undo_pre.remove(keep_received)
     bpy.app.handlers.redo_pre.remove(keep_shown_scene)
+    bpy.app.handlers.redo_pre.remove(keep_received)
     bpy.app.handlers.undo_post.remove(resolve_deps_graph)
     bpy.app.handlers.redo_post.remove(resolve_deps_graph)
 
