@@ -1149,6 +1149,20 @@ def without_held(last: dict, current: dict) -> dict:
     return current
 
 
+def build_pose(obj: bpy.types.Object):
+    """Blender only makes the pose of the armatures of the scene that is
+    shown, and the object may not be in it, or in none yet."""
+    shown = bpy.context.scene.collection.objects
+    lent = obj.name not in shown
+    if lent:
+        shown.link(obj)
+    bpy.context.view_layer.update()
+    if lent:
+        shown.unlink(obj)
+    if not obj.pose:
+        raise Exception(f"No pose data yet for {obj.name}")
+
+
 class BlObject(ReplicatedDatablock):
     use_delta = True
 
@@ -1267,9 +1281,10 @@ class BlObject(ReplicatedDatablock):
             loader.load(datablock.display, data["display"])
 
         # Pose
-        if "pose" in data:
+        # Blender gives no pose to an armature without bones.
+        if data.get("pose", {}).get("bones"):
             if not datablock.pose:
-                raise Exception("No pose data yet (Fixed in a near futur)")
+                build_pose(datablock)
 
             # Bones
             with keep_constraint_paths(datablock):

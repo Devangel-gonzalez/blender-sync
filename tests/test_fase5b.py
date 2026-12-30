@@ -34,6 +34,9 @@ P5b-04 (M-28, M-33): the files that textures, sounds, fonts and strips of the
 Video Sequencer use, with every form of path that Blender writes, also the ones
 of Windows; and the strips themselves.
 
+P5b-05: files with more than one scene, rigs in any of them, armatures without
+bones, and what the package of the add-on takes with it.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -42,6 +45,7 @@ import pickle
 import shutil
 import sys
 import tempfile
+import tomllib
 import traceback
 import wave
 from pathlib import Path, PureWindowsPath
@@ -1963,6 +1967,306 @@ def strips(bpy):
         host.sequence_editor_clear()
 
 
+# --------------------------------------------------------------------------- #
+# P5b-05
+# --------------------------------------------------------------------------- #
+
+def scenes(bpy):
+    """The Client joins, and a scene made during the session is sent."""
+    from multi_user import handlers, live_sync
+    from multi_user.bl_types import bl_collection
+    section("P5b-05: varias escenas")
+    purge(bpy)
+    current = bpy.context.scene
+    try:
+        obj = cube(bpy, "cubo")
+        inner = bpy.data.collections.new("dentro")
+        for datablock, uuid in ((obj, "u obj"), (inner, "u col")):
+            datablock.uuid = uuid
+        other = bpy.data.scenes.new("otra")
+        bl_collection.load_collection_objects(["u obj"], other.collection)
+        bl_collection.load_collection_childrens(["u col"], other.collection)
+        check(list(other.collection.objects) == [obj]
+              and list(other.collection.children) == [inner],
+              "una escena recien creada recibe sus objetos y colecciones")
+        # What this Client hides is still hidden after loading its collection.
+        current.collection.children.link(inner)
+        inner.objects.link(obj)
+        bpy.context.view_layer.update()
+        obj.hide_set(True)
+        bl_collection.load_collection_objects([], inner)
+        bl_collection.load_collection_objects(["u obj"], inner)
+        bpy.context.view_layer.update()
+        check(obj.hide_get(), "y lo que este Cliente oculta sigue oculto")
+
+        host = Host()
+        host.send([current])
+        session, porcelain = handlers.session, handlers.porcelain
+        real, calls = session.repository, []
+        is_host, push = live_sync.is_host, porcelain.push
+        session.repository = host.repository
+        live_sync.is_host = lambda: True
+        porcelain.push = lambda *args: calls.append(args[-1])
+        try:
+            for kind in ('EMPTY', 'LINK_COPY'):
+                before = list(bpy.data.scenes)
+                known = {scene.uuid for scene in before}
+                bpy.ops.scene.new(type=kind)
+                new = next(scene for scene in bpy.data.scenes
+                           if scene not in before)
+                check(new.uuid in known, f"{kind}: Blender copia el uuid")
+                handlers.publish([new])
+                node = host.repository.graph.get(new.uuid)
+                check(new.uuid not in known and new.uuid in calls
+                      and node.instance == new,
+                      f"{kind}: la escena nueva se envia, y no la de antes")
+                uuid = new.uuid
+                handlers.publish([new, current])
+                check(new.uuid == uuid and host.repository.graph.get(
+                    current.uuid).instance == current,
+                    f"{kind}: despues, cada una es la suya")
+        finally:
+            session.repository, live_sync.is_host = real, is_host
+            porcelain.push = push
+    finally:
+        for scene in list(bpy.data.scenes):
+            if scene != current:
+                bpy.data.scenes.remove(scene)
+        current.uuid = ""
+        purge(bpy)
+
+
+def rigs_elsewhere(bpy):
+    """Rigs in a scene that the Client does not show, as any file whose scene
+    is not called the same as the empty one of the Client."""
+    from multi_user.bl_types.bl_armature import BlArmature
+    from multi_user.bl_types.bl_object import BlObject
+    section("P5b-05: rigs en escenas que el Cliente no tiene delante")
+    purge(bpy)
+    current = bpy.context.scene
+    other = bpy.data.scenes.new("otra")
+
+    def bones(obj):
+        return {bone.name: (plain(bone.head_local), plain(bone.tail_local))
+                for bone in obj.data.bones}
+
+    try:
+        source = rig(bpy, "rig", "armature")
+        source.pose.bones["hueso"].location.x = 0.5
+        source.uuid, source.data.uuid = "u rig", "u armature"
+        other.collection.objects.link(source)
+        current.collection.objects.unlink(source)
+        rest, expected = BlArmature.dump(source.data), bones(source)
+        data = BlObject.dump(source)
+        bpy.data.armatures.remove(source.data)
+
+        # The armature first, as they arrive.
+        armature = bpy.data.armatures.new("llega")
+        armature.uuid = "u armature"
+        kept = cube(bpy, "activo")
+        bpy.context.view_layer.objects.active = kept
+        collections = list(bpy.data.collections)
+        BlArmature.load(rest, armature)
+        check(len(armature.bones) == 2, "los huesos llegan")
+        check(list(bpy.data.objects) == [kept]
+              and list(bpy.data.collections) == collections,
+              "sin dejar objetos ni colecciones de mas")
+        check(bpy.context.view_layer.objects.active == kept
+              and bpy.context.mode == 'OBJECT',
+              "el objeto activo del Cliente es el mismo")
+
+        obj = bpy.data.objects.new("rig", armature)
+        other.collection.objects.link(obj)
+        check(obj.pose is None, "Blender no le da pose: no se ve")
+        BlObject.load(data, obj)
+        check(bones(obj) == expected and plain(
+            obj.pose.bones["hueso"].location) == [0.5, 0, 0],
+            "el objeto recibe su pose")
+        check(list(obj.users_scene) == [other], "y sigue solo en su escena")
+
+        # Another bone, once it is there.
+        rest["bones"]["nuevo"] = dict(rest["bones"]["hueso"], name="nuevo")
+        BlArmature.load(rest, armature)
+        check("nuevo" in obj.pose.bones and plain(
+            obj.pose.bones["hueso"].location) == [0.5, 0, 0],
+            "un hueso nuevo llega y la pose se conserva")
+
+        rest["bones"]["malo"] = {}
+        objects = set(bpy.data.objects)
+        try:
+            BlArmature.load(rest, armature)
+            failed = False
+        except Exception:
+            failed = True
+        check(failed and set(bpy.data.objects) == objects
+              and bpy.context.mode == 'OBJECT',
+              "si un hueso no se puede cargar, no queda nada a medias")
+    finally:
+        bpy.data.scenes.remove(other)
+        purge(bpy)
+
+
+def scenes_in_session(bpy):
+    """Blender does not report a scene that is created or copied, nor what an
+    undo changes in a scene that is no longer shown."""
+    from unittest import mock
+    from multi_user import handlers, live_sync
+    from replication.constants import STATE_ACTIVE
+    section("P5b-05: escenas copiadas y deshacer en otra escena")
+    purge(bpy)
+    current, session = bpy.context.scene, handlers.session
+    pushed = []
+
+    def push(repository, remote, uuid):
+        pushed.append(uuid)
+
+    try:
+        animated, still = cube(bpy, "animado"), cube(bpy, "quieto")
+        animated.keyframe_insert("location", frame=1)
+        host = Host()
+        host.send([current])
+        for node in host.repository.graph.values():
+            node.state = handlers.UP
+        with mock.patch.multiple(
+                session, _state=STATE_ACTIVE, repository=host.repository), \
+                mock.patch.object(live_sync, "is_host", lambda: True), \
+                mock.patch.object(handlers.porcelain, "push", push):
+            check(handlers.new_scenes() == [], "nada nuevo que enviar")
+            bpy.ops.scene.new(type='FULL_COPY')
+            copy = next(s for s in bpy.data.scenes if s != current)
+            check(handlers.new_scenes() == [copy], "una escena copiada es nueva")
+            handlers.publish(handlers.new_scenes())
+            check(copy.uuid in pushed and copy.uuid != current.uuid,
+                  "se envia con su propio uuid")
+            check(handlers.new_scenes() == [], "una sola vez")
+
+            for node in host.repository.graph.values():
+                node.state = handlers.UP
+            handlers.keep_shown_scene(None)
+            handlers.resolve_deps_graph(None)
+            check(not handlers._deferred,
+                  "deshacer en la escena que se ve no repasa las demas")
+
+            animated.modifiers.new("bisel", 'BEVEL')
+            handlers._shown_scene = "la de antes"
+            handlers.resolve_deps_graph(None)
+            check({animated.uuid, still.uuid} <= set(handlers._deferred),
+                  "si vuelve a otra escena, se repasa todo")
+            pushed.clear()
+            handlers._last_frame_change = 0.0
+            while handlers.publish_deferred() is not None:
+                pass
+            sent = host.repository.graph.get(animated.uuid).data
+            check("bisel" in str(sent["modifiers"]),
+                  "y llega lo que se deshizo, aunque este animado")
+            check(not handlers._restored and not handlers._deferred,
+                  "sin dejar nada pendiente")
+    finally:
+        handlers.forget_deferred()
+        for scene in list(bpy.data.scenes):
+            if scene != current:
+                bpy.data.scenes.remove(scene)
+        current.uuid = ""
+        purge(bpy)
+
+
+def boneless(bpy):
+    """An armature without bones does not expel the Client."""
+    def build():
+        found = []
+        for name in ("vacio", "otro vacio"):
+            obj = bpy.data.objects.new(name, bpy.data.armatures.new(name))
+            bpy.context.scene.collection.objects.link(obj)
+            found.append(obj)
+        found[1].location.x = 2
+        return found
+
+    def add_bones():
+        obj = bpy.data.objects["vacio"]
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.mode_set(mode='EDIT')
+        for index, name in enumerate(("a", "b")):
+            bone = obj.data.edit_bones.new(name)
+            bone.head, bone.tail = (0, 0, index), (0, 0, index + 1)
+        bpy.ops.object.mode_set(mode='OBJECT')
+        obj.pose.bones["b"].location.x = 0.5
+
+    def describe():
+        return {obj.name: (plain(obj.location), [
+            (bone.name, plain(bone.location), plain(bone.bone.head_local))
+            for bone in (obj.pose.bones if obj.pose else ())])
+            for obj in bpy.data.objects}
+
+    section("P5b-05: armatures sin huesos")
+    journey(bpy, "sin huesos", build, [("huesos nuevos", add_bones)], describe)
+
+
+def undone_copy(bpy):
+    """The Host undoes a copy: its deletion reaches the Client before the
+    changes sent earlier, which are then about something that is gone."""
+    from types import SimpleNamespace
+    from unittest import mock
+    from multi_user import timers
+    from replication.constants import STATE_ACTIVE, STATE_SYNCING
+    from replication.interface import session
+
+    section("P5b-05: deshacer una copia antes de que llegue")
+
+    def listen(state, waiting):
+        """Whether the Client is still in the session, and what it applied."""
+        applied, reasons = [], []
+        nodes = {"queda": SimpleNamespace(state=None)}
+        remote = SimpleNamespace(command="command", data="data", poller=mock.Mock())
+
+        def fetch(channel):
+            if channel == "data" and waiting:
+                return "host", waiting.pop(0)
+            return None
+
+        def snapshot(command):
+            raise AttributeError("fallo al entrar")
+
+        repository = SimpleNamespace(
+            fetch=fetch, graph=nodes, remote=remote,
+            do_commit=lambda update: applied.append(update.uuid))
+        timer = timers.SessionListenTimer(timeout=0.001)
+        with mock.patch.multiple(
+                session, _state=state, repository=repository, remote=remote,
+                is_connection_alive=lambda: True,
+                _snapshot_late_updates=SimpleNamespace(put=snapshot),
+                disconnect=lambda reason: reasons.append(reason), create=True):
+            timer.is_running = True
+            timers.timers_registry[timer.id] = timer
+            for _ in range(3):
+                if timer.main() is None:
+                    break
+        timers.timers_registry.pop(timer.id, None)
+        return not reasons, applied, nodes["queda"].state
+
+    changes = [SimpleNamespace(uuid=uuid) for uuid in ("borrado", "queda")]
+    connected, applied, state = listen(STATE_ACTIVE, list(changes))
+    check(connected, "el Client sigue en la sesion")
+    check(applied == ["borrado", "queda"] and state is not None,
+          "y recibe lo que viene despues")
+    connected, _, _ = listen(STATE_SYNCING, list(changes))
+    check(not connected, "un fallo al entrar en la sesion si la cierra")
+
+
+def package(bpy):
+    """The add-on that is installed does not take the logs of the tests."""
+    section("P5b-05: lo que lleva el ZIP")
+    manifest = tomllib.loads(
+        (ADDON_SRC / "blender_manifest.toml").read_text(encoding="utf-8"))
+    excluded = set(manifest["build"]["paths_exclude_pattern"])
+    check({"docs/", "patches/", "tests/", "tools/"} <= excluded,
+          "ni documentos, ni parches, ni tests, ni herramientas")
+    folders = {path.name for path in ADDON_SRC.iterdir()
+               if path.is_dir() and not path.name.startswith(".")}
+    needed = {"bl_types", "icons", "wheels"}
+    check({folder for folder in folders if f"{folder}/" not in excluded}
+          <= needed, "solo las carpetas que el add-on usa")
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1972,7 +2276,8 @@ def main():
     for test in (modifier_values, old_groups, modifier_edits, nested_groups,
                  panels, item_lists, missing_pieces, animated_groups, parents,
                  parent_order, drivers, late_drivers, paths, files,
-                 missing_files, strips):
+                 missing_files, strips, scenes, scenes_in_session,
+                 rigs_elsewhere, boneless, undone_copy, package):
         try:
             test(bpy)
         except Exception:

@@ -70,7 +70,9 @@ def _capture_local_view_state(collection):
                         _pending_view_state.pop(key, None)
                 except Exception:
                     pass
-            lc = vl.layer_collection.children.get(collection.name)
+            # A scene that has just been created has none until Blender uses it.
+            root = vl.layer_collection
+            lc = root.children.get(collection.name) if root else None
             if lc is None:
                 continue
             for child in collection.children:

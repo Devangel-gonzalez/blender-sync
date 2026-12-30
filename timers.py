@@ -31,7 +31,7 @@ from .presence import (UserFrustumWidget, UserNameWidget, UserModeWidget, UserSe
                        generate_user_camera, get_view_matrix, refresh_3d_view,
                        refresh_sidebar_view, presence_viewer)
 
-from . import live_sync
+from . import handlers, live_sync
 from . import shared_data
 
 
@@ -120,7 +120,14 @@ class SessionBackupTimer(Timer):
 
 class SessionListenTimer(Timer):
     def execute(self):
-        session.listen()
+        try:
+            session.listen()
+        except AttributeError as e:
+            # What is deleted does not wait for the changes sent before it, and
+            # the change of something that is no longer there raises this.
+            if session.state != STATE_ACTIVE:
+                raise
+            logging.warning(f"Change of a deleted datablock skipped: {e}")
 
 
 class LiveSyncTimer(Timer):
@@ -358,6 +365,9 @@ class ClientUpdate(Timer):
                 # Update client representation
                 # Update client current scene
                 elif scene_current != local_user_metadata['scene_current']:
+                    if live_sync.is_host() and session.state == STATE_ACTIVE:
+                        # It may be new: Blender does not report it.
+                        handlers.publish(handlers.new_scenes())
                     local_user_metadata['scene_current'] = scene_current
                     porcelain.update_user_metadata(session.repository, local_user_metadata)
                 elif 'view_corners' in local_user_metadata and current_view_corners != local_user_metadata['view_corners']:

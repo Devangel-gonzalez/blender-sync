@@ -54,6 +54,10 @@ _evaluated_frames = {}
 # uuids reported by the frame changes that are still to be sent, as dict keys.
 _deferred = {}
 _deferred_scene_graph = False
+# Those of them that an undo restored: they are sent as edits.
+_restored = set()
+# Scene that was shown before the undo in course.
+_shown_scene = None
 _last_frame_change = 0.0
 
 # Objects and armatures reported while something is selected, still to be
@@ -274,9 +278,30 @@ def on_scene_update(scene):
                 defer(local_uuids, scene_graph_changed)
             return
 
-        publish([u.id.original for u in reversed(dependency_updates)],
-                distant_uuids)
+        publish([u.id.original for u in reversed(dependency_updates)]
+                + new_scenes(), distant_uuids)
         publish_scene_graph(scene_graph_changed)
+
+
+def is_copied_scene(datablock) -> bool:
+    """Whether this scene was made from another one: Blender copies the uuid of
+    the current scene to a new one, also if the new one is empty."""
+    if not isinstance(datablock, bpy.types.Scene) or not datablock.uuid:
+        return False
+    node = session.repository.graph.get(datablock.uuid)
+    return node is not None and node.instance != datablock and any(
+        scene != datablock and scene.uuid == datablock.uuid
+        for scene in bpy.data.scenes)
+
+
+def new_scenes() -> list:
+    """Blender does not report a scene when it is created or copied, only when
+    its settings or its collections change."""
+    if not live_sync.is_host():
+        return []
+    return [scene for scene in bpy.data.scenes
+            if session.repository.graph.get(scene.uuid) is None
+            or is_copied_scene(scene)]
 
 
 def publish(datablocks, distant_uuids=()):
@@ -289,6 +314,8 @@ def publish(datablocks, distant_uuids=()):
 
     # Main processing loop
     for original_obj in datablocks:
+        if is_copied_scene(original_obj):
+            original_obj.uuid = ""
         update_uuid = getattr(original_obj, 'uuid', None)
         if update_uuid:
             if update_uuid in distant_uuids:
@@ -583,10 +610,12 @@ def publish_deferred():
         uuid, _ = _deferred.popitem()
         node = session.repository.graph.get(uuid)
         try:
-            if node and node.instance and not only_animated(node):
+            if node and node.instance and (
+                    uuid in _restored or not only_animated(node)):
                 publish([node.instance])
         except ReferenceError:
             logging.debug(f"Reference error {uuid}")
+        _restored.discard(uuid)
         if time.monotonic() - start > DEFERRED_STEP_TIME:
             return 0.0
 
@@ -598,6 +627,7 @@ def publish_deferred():
 def forget_deferred():
     global _deferred_scene_graph
     _deferred.clear()
+    _restored.clear()
     _deferred_scene_graph = False
 
 
@@ -620,6 +650,12 @@ def only_animated(node) -> bool:
 
 
 @persistent
+def keep_shown_scene(dummy):
+    global _shown_scene
+    _shown_scene = bpy.context.scene.name if bpy.context.scene else None
+
+
+@persistent
 def resolve_deps_graph(dummy):
     """Resolve deps graph
 
@@ -635,6 +671,13 @@ def resolve_deps_graph(dummy):
 
     if session and session.state == STATE_ACTIVE:
         sanitize_deps_graph(remove_nodes=True)
+        scene = bpy.context.scene
+        if live_sync.is_host() and scene and scene.name != _shown_scene:
+            # What was undone is in a scene that is no longer shown, and
+            # Blender only reports the one that is.
+            uuids = list(session.repository.graph.keys())
+            _restored.update(uuids)
+            defer(uuids, scene_graph_changed=True)
 
 
 @persistent
@@ -652,6 +695,8 @@ def update_client_frame(scene):
 
 
 def register():
+    bpy.app.handlers.undo_pre.append(keep_shown_scene)
+    bpy.app.handlers.redo_pre.append(keep_shown_scene)
     bpy.app.handlers.undo_post.append(resolve_deps_graph)
     bpy.app.handlers.redo_post.append(resolve_deps_graph)
 
@@ -661,6 +706,8 @@ def register():
 
 
 def unregister():
+    bpy.app.handlers.undo_pre.remove(keep_shown_scene)
+    bpy.app.handlers.redo_pre.remove(keep_shown_scene)
     bpy.app.handlers.undo_post.remove(resolve_deps_graph)
     bpy.app.handlers.redo_post.remove(resolve_deps_graph)
 

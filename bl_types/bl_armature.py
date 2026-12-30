@@ -23,7 +23,6 @@ from deepdiff import Delta
 
 
 from .dump_anything import Loader, Dumper
-from .. import utils
 from replication.protocol import ReplicatedDatablock
 from .bl_datablock import resolve_datablock_from_uuid
 from .unchanged import TOLERANCE, changes, same
@@ -47,7 +46,7 @@ def get_roll(bone: bpy.types.Bone) -> float:
 
 def get_datablock_users(datablock):
     users = []
-    supported_types = get_data_translation_protocol().implementations.values()#utils.get_preferences().supported_datablocks
+    supported_types = get_data_translation_protocol().implementations.values()
     if hasattr(datablock, 'users_collection') and datablock.users_collection:
         users.extend(list(datablock.users_collection))
     if hasattr(datablock, 'users_scene') and datablock.users_scene:
@@ -134,18 +133,7 @@ def rest_holds(data: dict, armature: bpy.types.Armature) -> bool:
     return True
 
 
-def load_rest(data: dict, armature: bpy.types.Armature,
-              parent_object: bpy.types.Object):
-    current_mode = bpy.context.mode
-    current_active_object = bpy.context.view_layer.objects.active
-
-    # LOAD ARMATURE BONES
-    if bpy.context.mode != 'OBJECT':
-        bpy.ops.object.mode_set(mode='OBJECT')
-    bpy.context.view_layer.objects.active = parent_object
-
-    bpy.ops.object.mode_set(mode='EDIT')
-
+def load_edit_bones(data: dict, armature: bpy.types.Armature):
     for bone in data['bones']:
         if bone not in armature.edit_bones:
             new_bone = armature.edit_bones.new(bone)
@@ -171,8 +159,27 @@ def load_rest(data: dict, armature: bpy.types.Armature,
     for name, bone_data in data['bones'].items():
         armature.edit_bones[name].tail_radius = bone_data['tail_radius']
 
+
+def load_rest(data: dict, armature: bpy.types.Armature):
+    """The bones are only editable through an object of the current scene, and
+    those that use the armature may be in another one: a temporary one is used.
+    Blender updates the pose of every object that has the armature."""
+    current_mode = bpy.context.mode
+    current_active_object = bpy.context.view_layer.objects.active
+
+    # LOAD ARMATURE BONES
     if bpy.context.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
+    editor = bpy.data.objects.new(armature.name, armature)
+    bpy.context.scene.collection.objects.link(editor)
+    bpy.context.view_layer.objects.active = editor
+    try:
+        bpy.ops.object.mode_set(mode='EDIT')
+        load_edit_bones(data, armature)
+    finally:
+        if bpy.context.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        bpy.data.objects.remove(editor)
     bpy.context.view_layer.objects.active = current_active_object
 
     # TODO: clean way to restore previous context
@@ -194,46 +201,8 @@ class BlArmature(ReplicatedDatablock):
 
     @staticmethod
     def load(data: dict, datablock: object):
-        # Load parent object
-        parent_object = utils.find_from_attr(
-            'uuid',
-            data['user'],
-            bpy.data.objects
-        )
-
-        if parent_object is None:
-            parent_object = bpy.data.objects.new(
-                data['user_name'], datablock)
-            parent_object.uuid = data['user']
-
-        is_object_in_master = data['user_collection'][0] == "Master Collection"
-        # TODO: recursive parent collection loading
-        # Link parent object to the collection
-        if is_object_in_master:
-            parent_collection = bpy.data.scenes[data['user_scene']
-                                                [0]].collection
-        elif data['user_collection'][0] not in bpy.data.collections.keys():
-            parent_collection = bpy.data.collections.new(
-                data['user_collection'][0]
-            )
-        else:
-            parent_collection = bpy.data.collections[
-                data['user_collection'][0]
-            ]
-
-        if parent_object.name not in parent_collection.objects:
-            parent_collection.objects.link(parent_object)
-
-        # Link parent collection to the scene master collection
-        master_collection = bpy.data.scenes[data['user_scene'][0]].collection
-        if (
-            not is_object_in_master
-            and parent_collection.name not in master_collection.children
-        ):
-            master_collection.children.link(parent_collection)
-
         if not rest_holds(data, datablock):
-            load_rest(data, datablock, parent_object)
+            load_rest(data, datablock)
 
         load_animation_data(data.get('animation_data'), datablock)
 
