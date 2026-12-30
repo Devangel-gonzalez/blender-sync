@@ -324,6 +324,14 @@ class UserFrustumWidget(Widget):
         batch.draw(shader)
 
 
+def still_there(obj) -> bool:
+    """An undo, or deleting it, leaves a reference that can't be read."""
+    try:
+        return obj is not None and bool(obj.name)
+    except ReferenceError:
+        return False
+
+
 class UserSelectionWidget(Widget):
     def __init__(
             self,
@@ -344,7 +352,8 @@ class UserSelectionWidget(Widget):
     @property
     def selected_objects(self):
         user_selection = self.data.get('selected_objects')
-        if self.current_selection_ids != user_selection:
+        if (self.current_selection_ids != user_selection
+                or not all(map(still_there, self.current_selected_objects))):
             self.current_selected_objects = [find_from_attr("uuid", uid, bpy.data.objects) for uid in user_selection]
             self.current_selection_ids = user_selection
 

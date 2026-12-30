@@ -54,8 +54,9 @@ _evaluated_frames = {}
 # uuids reported by the frame changes that are still to be sent, as dict keys.
 _deferred = {}
 _deferred_scene_graph = False
-# Those of them that an undo restored: they are sent as edits.
-_restored = set()
+# Those of them that an undo restored, or that an operator may have changed:
+# they are sent as edits.
+_edited = set()
 # Scene that was shown before the undo in course.
 _shown_scene = None
 _last_frame_change = 0.0
@@ -70,6 +71,14 @@ _reshaped = set()
 _last_report = 0.0
 # The one being compared: its uuid and the steps left.
 _comparing = None
+
+# What the playback reports at every frame without being edited: its uuids.
+_every_frame = None
+# Reported by the playback apart from those, still to be sent, as dict keys.
+_played = {}
+# Last operator that was there the last time something was sent.
+_last_operator = None
+_undone = False
 
 
 def sanitize_deps_graph(remove_nodes: bool = False):
@@ -227,7 +236,9 @@ def on_scene_update(scene):
         distant_uuids = set()
         local_uuids = set()
         for update in dependency_updates:
-            update_uuid = getattr(update.id, 'uuid', None)
+            # What was evaluated may have been copied before it got its uuid
+            update_uuid = getattr(
+                getattr(update.id, 'original', update.id), 'uuid', None)
             if update_uuid is None:
                 continue
             if update_uuid in incoming_updates:
@@ -278,6 +289,7 @@ def on_scene_update(scene):
                 defer(local_uuids, scene_graph_changed)
             return
 
+        operator_finished()
         publish([u.id.original for u in reversed(dependency_updates)]
                 + new_scenes(), distant_uuids)
         publish_scene_graph(scene_graph_changed)
@@ -302,6 +314,31 @@ def new_scenes() -> list:
     return [scene for scene in bpy.data.scenes
             if session.repository.graph.get(scene.uuid) is None
             or is_copied_scene(scene)]
+
+
+def enter_host_scene() -> bool:
+    """Show the scene that the Host is in, and drop the empty one that is left
+    of the file of a Client. False if the scene is not here yet."""
+    host = next((user for user in session.online_users.values()
+                 if user.get('authoritative')), None)
+    name = (host.get('metadata') or {}).get('scene_current') if host else None
+    graph = session.repository.graph
+    scene = next((node.instance for node in graph.values()
+                  if isinstance(node.instance, bpy.types.Scene)
+                  and node.data.get('name') == name), None)
+    if scene is None:
+        return False
+
+    left = set()
+    for window in bpy.context.window_manager.windows:
+        left.add(window.scene)
+        window.scene = scene
+    for old in left - {scene}:
+        editor = old.sequence_editor
+        if not (graph.get(old.uuid) or old.collection.all_objects
+                or old.collection.children or editor and editor.strips):
+            bpy.data.scenes.remove(old)
+    return True
 
 
 def publish(datablocks, distant_uuids=()):
@@ -404,8 +441,9 @@ def publish(datablocks, distant_uuids=()):
 
     for datablock in reported:
         report(datablock)
-        if data_uuid(datablock) in sent:
-            _reshaped.add(datablock.uuid)
+    if sent and _reported:
+        _reshaped.update(uuid for uuid in _reported if data_uuid(
+            session.repository.graph[uuid].instance) in sent)
 
 
 def is_same_scene(node) -> bool:
@@ -472,7 +510,7 @@ def publish_edits():
                  - time.monotonic())
     if remaining > 0:
         return remaining
-    if live_sync.interactive_transform_active() is not None:
+    if _deferred or live_sync.interactive_transform_active() is not None:
         return FRAME_SETTLE_TIME
 
     start = time.monotonic()
@@ -572,10 +610,121 @@ def frame_changed(scene) -> bool:
 
 
 @persistent
-def track_frame(scene, *_):
+def track_frame(scene, depsgraph=None):
     """Playback, and scripts that set the frame, only call frame_change_post.
     Without this, the next edit would pass for a change of frame."""
     _evaluated_frames[scene.name] = scene.frame_current_final
+    if (depsgraph and session and session.state == STATE_ACTIVE
+            and live_sync.is_host() and is_playing()):
+        find_played_edits(depsgraph)
+
+
+def is_playing() -> bool:
+    manager = bpy.context.window_manager
+    return bool(manager) and any(
+        window.screen.is_animation_playing for window in manager.windows)
+
+
+def operator_finished() -> bool:
+    """Whether an operator that can edit something, or an undo, has finished
+    since the last call."""
+    global _last_operator, _undone
+    known, undone = _last_operator, _undone
+    _last_operator, _undone = None, False
+    finished = undone
+    for operator in reversed(bpy.context.window_manager.operators):
+        pointer = operator.as_pointer()
+        _last_operator = _last_operator or pointer
+        if pointer == known:
+            break
+        finished |= 'select' not in operator.bl_idname.lower()
+    return finished
+
+
+def find_played_edits(depsgraph):
+    """Blender evaluates most of the edits made during the playback along with
+    the next frame, and only reports them there, among all that is animated.
+
+    What is not reported at every frame was edited. For the rest, only that an
+    operator has finished tells that it may have been."""
+    global _every_frame
+    if live_sync.interactive_transform_active() is not None:
+        return
+    updated = {uuid for uuid in (getattr(update.id.original, 'uuid', None)
+                                 for update in depsgraph.updates) if uuid}
+    if _every_frame is None:
+        _every_frame = set(updated)
+    _every_frame &= updated
+    _played.update(dict.fromkeys(updated - _every_frame))
+    if operator_finished():
+        defer_edits(_every_frame, of_selected=True)
+    if _played and not bpy.app.timers.is_registered(publish_played):
+        bpy.app.timers.register(publish_played, first_interval=0.0)
+
+
+def publish_played():
+    """Timer: send what the playback reported apart from what is animated."""
+    if not session or session.state != STATE_ACTIVE:
+        _played.clear()
+        return None
+    if live_sync.interactive_transform_active() is not None:
+        return FRAME_SETTLE_TIME
+
+    graph = session.repository.graph
+    nodes = [node for node in map(graph.get, _played)
+             if node and node.instance]
+    _played.clear()
+    known = [(node, node.data) for node in nodes]
+    try:
+        scene_graph_changed = any(
+            isinstance(node.instance, (bpy.types.Scene, bpy.types.Collection))
+            for node in nodes)
+        publish([node.instance for node in nodes] + new_scenes())
+        publish_scene_graph(scene_graph_changed)
+    except ReferenceError as e:
+        logging.debug(f"Reference error in the edits of the playback: {e}")
+    if _every_frame is not None:
+        # It is now animated too, or moves with something that is.
+        _every_frame.update(node.uuid for node, data in known
+                            if node.data is data)
+    return None
+
+
+def defer_edits(uuids, of_selected=False):
+    """Have what the playback reports at every frame compared with its last
+    commit. `of_selected`: of the objects, only those that are selected, as
+    comparing all of them takes long."""
+    chosen = {obj.uuid for obj in bpy.context.view_layer.objects
+              if obj.select_get() or obj.mode != 'OBJECT'} \
+        if of_selected else uuids
+    others = []
+    for uuid in uuids:
+        node = session.repository.graph.get(uuid)
+        if not node or not node.instance:
+            continue
+        if not isinstance(node.instance,
+                          (bpy.types.Object, bpy.types.Armature)):
+            others.append(uuid)
+        elif uuid in chosen or isinstance(node.instance, bpy.types.Armature):
+            report(node.instance)
+    _edited.update(others)
+    defer(others, scene_graph_changed=False)
+
+
+@persistent
+def forget_played(*_):
+    global _every_frame
+    _every_frame = None
+
+
+@persistent
+def finish_played(*_):
+    """The playback has ended: send any edit that it did not tell apart, such
+    as those of the properties of something animated."""
+    if (_every_frame and session and session.state == STATE_ACTIVE
+            and live_sync.is_host()):
+        defer_edits(_every_frame)
+    forget_played()
 
 
 def defer(uuids, scene_graph_changed: bool):
@@ -611,11 +760,11 @@ def publish_deferred():
         node = session.repository.graph.get(uuid)
         try:
             if node and node.instance and (
-                    uuid in _restored or not only_animated(node)):
+                    uuid in _edited or not only_animated(node)):
                 publish([node.instance])
         except ReferenceError:
             logging.debug(f"Reference error {uuid}")
-        _restored.discard(uuid)
+        _edited.discard(uuid)
         if time.monotonic() - start > DEFERRED_STEP_TIME:
             return 0.0
 
@@ -627,7 +776,7 @@ def publish_deferred():
 def forget_deferred():
     global _deferred_scene_graph
     _deferred.clear()
-    _restored.clear()
+    _edited.clear()
     _deferred_scene_graph = False
 
 
@@ -663,9 +812,10 @@ def resolve_deps_graph(dummy):
     A future solution should be to avoid storing dataclock reference...
 
     """
-    global _comparing
+    global _comparing, _undone
     # An undo can move the frame, and what it restores has to be sent.
     _evaluated_frames.clear()
+    _undone = True
     # The datablocks are other ones now.
     _comparing = None
 
@@ -676,7 +826,7 @@ def resolve_deps_graph(dummy):
             # What was undone is in a scene that is no longer shown, and
             # Blender only reports the one that is.
             uuids = list(session.repository.graph.keys())
-            _restored.update(uuids)
+            _edited.update(uuids)
             defer(uuids, scene_graph_changed=True)
 
 
@@ -703,6 +853,8 @@ def register():
     bpy.app.handlers.load_pre.append(load_pre_handler)
     bpy.app.handlers.frame_change_pre.append(update_client_frame)
     bpy.app.handlers.frame_change_post.append(track_frame)
+    bpy.app.handlers.animation_playback_pre.append(forget_played)
+    bpy.app.handlers.animation_playback_post.append(finish_played)
 
 
 def unregister():
@@ -714,3 +866,5 @@ def unregister():
     bpy.app.handlers.load_pre.remove(load_pre_handler)
     bpy.app.handlers.frame_change_pre.remove(update_client_frame)
     bpy.app.handlers.frame_change_post.remove(track_frame)
+    bpy.app.handlers.animation_playback_pre.remove(forget_played)
+    bpy.app.handlers.animation_playback_post.remove(finish_played)

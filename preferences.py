@@ -247,7 +247,7 @@ class SessionPrefs(bpy.types.AddonPreferences):
     depsgraph_update_rate: bpy.props.FloatProperty(
         name='depsgraph update rate (s)',
         description='Dependency graph uppdate rate (s)',
-        default=1
+        default=0
     )  # type:ignore
     clear_memory_filecache: bpy.props.BoolProperty(
         name="Clear memory filecache",

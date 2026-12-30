@@ -157,6 +157,8 @@ class ApplyTimer(Timer):
         # (patch does `self.data = self.data + delta`), so "same object" means
         # genuinely no new data arrived.
         self._applied_data = {}
+        # node uuid -> the data object whose failure was already logged
+        self._failed_data = {}
 
     def _force_apply(self, uuid):
         """Apply a parent or dependency unless that exact data was already loaded.
@@ -221,10 +223,15 @@ class ApplyTimer(Timer):
                         except ValueError:
                             pass
                         # exc_info so the traceback lands in the session log file
-                        # and not only on the console.
-                        logging.error(
-                            f"Fail to apply {node_ref.uuid}: {e!r}", exc_info=True)
+                        # and not only on the console. Only once: it is retried
+                        # many times per second.
+                        if self._failed_data.get(node) is not node_ref.data:
+                            self._failed_data[node] = node_ref.data
+                            logging.error(
+                                f"Fail to apply {node_ref.uuid}: {e!r}",
+                                exc_info=True)
                     else:
+                        self._failed_data.pop(node, None)
                         # Remember exactly which object was applied, so a node
                         # that returns to FETCHED carrying the same object is
                         # recognised as having nothing new.
@@ -315,6 +322,8 @@ class ClientUpdate(Timer):
         super().__init__(timeout)
         self.handle_quit = False
         self.users_metadata = {}
+        # Whether the Client was already taken to the scene of the Host
+        self.entered = False
 
     def execute(self):
         settings = utils.get_preferences()
@@ -323,6 +332,9 @@ class ClientUpdate(Timer):
             if session.state in [STATE_ACTIVE, STATE_LOBBY]:
                 local_user = session.online_users.get(
                     settings.username)
+
+                if not self.entered and session.state == STATE_ACTIVE:
+                    self.enter()
 
                 if not local_user:
                     return
@@ -378,6 +390,16 @@ class ClientUpdate(Timer):
                 elif bpy.context.mode != local_user_metadata['mode_current']:
                     local_user_metadata['mode_current'] = bpy.context.mode
                     porcelain.update_user_metadata(session.repository, local_user_metadata)
+
+
+    def enter(self):
+        """Take the Client to the scene of the Host, once, if it was not known
+        yet when it connected."""
+        before = bpy.context.scene.as_pointer()
+        self.entered = live_sync.is_host() or handlers.enter_host_scene()
+        if bpy.context.scene.as_pointer() != before:
+            # An undo would bring back the scene that was left
+            utils.flush_history()
 
 
 class SessionStatusUpdate(Timer):

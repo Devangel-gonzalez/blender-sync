@@ -40,7 +40,7 @@ from replication.repository import Repository
 
 from . import bl_types, cache, live_sync, shared_data, timers, utils
 from .bl_types.bl_action import load_late_drivers
-from .handlers import can_publish, on_scene_update
+from .handlers import can_publish, enter_host_scene, on_scene_update
 from .publication_policy import PublicationPolicy
 from .presence import (SessionStatusWidget, bbox_from_obj,
                        refresh_sidebar_view, presence_viewer, view3d_find)
@@ -223,6 +223,9 @@ def initialize_session():
             bpy.data.objects.remove(orphan)
 
         adoption.log_final_report(session.repository)
+
+        # Before the history is cleared, or an undo would bring the old back
+        enter_host_scene()
 
     logging.info("Registering timers")
     # Step 4: Register blender timers

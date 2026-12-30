@@ -37,6 +37,10 @@ of Windows; and the strips themselves.
 P5b-05: files with more than one scene, rigs in any of them, armatures without
 bones, and what the package of the add-on takes with it.
 
+P5b-06: what is edited while the Host plays, the scene that the Client is left
+in when it joins, what it has selected after an undo in the Host, and how it
+applies what arrives.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -2159,7 +2163,7 @@ def scenes_in_session(bpy):
             sent = host.repository.graph.get(animated.uuid).data
             check("bisel" in str(sent["modifiers"]),
                   "y llega lo que se deshizo, aunque este animado")
-            check(not handlers._restored and not handlers._deferred,
+            check(not handlers._edited and not handlers._deferred,
                   "sin dejar nada pendiente")
     finally:
         handlers.forget_deferred()
@@ -2267,6 +2271,388 @@ def package(bpy):
           <= needed, "solo las carpetas que el add-on usa")
 
 
+# --------------------------------------------------------------------------- #
+# P5b-06
+# --------------------------------------------------------------------------- #
+
+def played_edits(bpy):
+    """During the playback, Blender only reports most of the edits along with
+    all that is animated, when it evaluates the next frame."""
+    from unittest import mock
+    from multi_user import handlers, live_sync
+    from replication.constants import COMMITED, STATE_ACTIVE, UP
+    section("P5b-06: editar mientras el Host reproduce")
+    purge(bpy)
+    scene, session = bpy.context.scene, handlers.session
+    host, pushed = Host(), []
+
+    def push(repository, remote, uuid, **_):
+        node = repository.graph[uuid]
+        if node.state == COMMITED:
+            pushed.append(node.data["name"])
+        node.state = UP
+
+    def commit(repository, uuid):
+        read.append(uuid)
+        real_commit(repository, uuid)
+
+    def operator():
+        """One that Blender lists as finished, as those that the user runs."""
+        bpy.ops.object.empty_add('EXEC_DEFAULT', True)
+        bpy.data.objects.remove(bpy.context.object)
+
+    def run(timer):
+        for _ in range(100):
+            handlers._last_report = handlers._last_frame_change = 0.0
+            if timer() is None:
+                return
+        check(False, f"{timer.__name__} no termina")
+
+    def frame(edit=None) -> list:
+        """What is sent if `edit` is evaluated along with the next frame."""
+        pushed.clear(), read.clear()
+        if edit:
+            edit()
+        scene.frame_set(scene.frame_current % 40 + 1)
+        for timer in (handlers.publish_played, handlers.publish_deferred,
+                      handlers.publish_edits):
+            run(timer)
+        return sorted(set(pushed))
+
+    def curves(obj):
+        return obj.animation_data.action.layers[0].strips[0].channelbags[
+            0].fcurves
+
+    read, real_commit = [], handlers.porcelain.commit
+    try:
+        animated, still, skin = (
+            cube(bpy, name) for name in ("animado", "quieto", "piel"))
+        animated.data.name, still.data.name = "malla animada", "malla quieta"
+        for number in (1, 40):
+            animated.location.x = number
+            animated.keyframe_insert("location", frame=number)
+        animated.animation_data.action.name = "accion"
+        material = bpy.data.materials.new("material")
+        material.use_nodes = True
+        still.data.materials.append(material)
+        # Both are reported at every frame.
+        skin.parent = animated
+        shine = bpy.data.materials.new("brillo")
+        for number in (1, 40):
+            shine.roughness = number / 50
+            shine.keyframe_insert("roughness", frame=number)
+        shine.animation_data.action.name = "accion brillo"
+        skin.data.materials.append(shine)
+        host.send([scene])
+        for node in host.repository.graph.values():
+            node.state = UP
+        for obj in scene.objects:
+            obj.select_set(False)
+
+        with mock.patch.multiple(
+                session, _state=STATE_ACTIVE, repository=host.repository), \
+                mock.patch.object(handlers.porcelain, "update_user_metadata"), \
+                mock.patch.object(live_sync, "is_host", lambda: True), \
+                mock.patch.object(handlers, "is_playing", lambda: True), \
+                mock.patch.multiple(
+                    handlers.porcelain, push=push, commit=commit):
+            handlers.forget_played()
+            handlers.operator_finished()
+            frame()
+            sent = [frame() for _ in range(5)]
+            check(sent == [[]] * 5 and not read,
+                  f"reproducir sin editar no lee ni envia nada: {sent} {read}")
+
+            def move_vertex():
+                still.data.vertices[0].co.x -= 1
+
+            check(frame(move_vertex) == ["malla quieta"],
+                  f"una malla llega con el siguiente fotograma: {pushed}")
+            check(frame() == [], "una sola vez")
+
+            def new_key():
+                still.keyframe_insert("location", frame=3)
+                still.animation_data.action.name = "accion nueva"
+
+            check("quieto" in frame(new_key)
+                  and still.animation_data.action.uuid
+                  in host.repository.graph,
+                  f"el primer keyframe de un objeto, con su Action: {pushed}")
+            frame()
+            read.clear()
+            check([frame(), frame()] == [[], []] and not read,
+                  f"y ya no se vuelve a leer en cada fotograma: {read}")
+
+            def key():
+                operator()
+                curves(animated)[0].keyframe_points.insert(20, 7)
+
+            check("accion" in frame(key),
+                  f"un keyframe de algo que ya se anima: {pushed}")
+
+            def erase():
+                operator()
+                points = curves(animated)[0].keyframe_points
+                points.remove(points[1])
+
+            check("accion" in frame(erase), "tambien si se borra")
+
+            def material_key():
+                operator()
+                shine.keyframe_insert("roughness", frame=20)
+
+            check("accion brillo" in frame(material_key),
+                  f"y el de un material: {pushed}")
+
+            def bevel():
+                operator()
+                animated.select_set(True)
+                animated.modifiers.new("bisel", 'BEVEL')
+
+            check("animado" in frame(bevel),
+                  f"un modificador de lo que se anima: {pushed}")
+            animated.select_set(False)
+
+            check(frame(lambda: setattr(shine, "metallic", 0.4)) == [],
+                  "sin operador, lo que se anima espera")
+            read.clear(), pushed.clear()
+            handlers.finish_played(scene)
+            for timer in (handlers.publish_deferred, handlers.publish_edits):
+                run(timer)
+            check(pushed == ["brillo"], f"y se envia al parar: {pushed}")
+            check(handlers._every_frame is None, "sin guardar lo reproducido")
+
+            handlers.finish_played(scene)
+            check(not handlers._deferred and not handlers._reported,
+                  "parar otra vez no repasa nada")
+
+            frame()
+            with mock.patch.object(live_sync, "interactive_transform_active",
+                                   lambda: True):
+                move_vertex()
+                scene.frame_set(scene.frame_current + 1)
+                check(not handlers._played, "en mitad de un arrastre, nada")
+            handlers._undone = True
+            curves(animated)[0].keyframe_points.insert(25, 7)
+            check("accion" in frame(), "lo que restaura un deshacer se envia")
+
+            with mock.patch.object(live_sync, "is_host", lambda: False):
+                move_vertex()
+                scene.frame_set(scene.frame_current + 1)
+                check(not handlers._played, "el Cliente no envia nada")
+
+            operator()
+            check(handlers.operator_finished()
+                  and not handlers.operator_finished(),
+                  "un operador cuenta una sola vez")
+            bpy.ops.object.select_all('EXEC_DEFAULT', True, action='DESELECT')
+            check(not handlers.operator_finished(), "seleccionar no edita")
+
+            # Applying the scale changes the object and its mesh.
+            handlers.publish([still.data])
+            handlers._reported[still.uuid] = True
+            handlers.publish([still.data])
+            check(still.uuid not in handlers._reshaped, "la malla no cambio")
+            move_vertex()
+            handlers.publish([still.data])
+            check(still.uuid in handlers._reshaped,
+                  "si su malla se envia aparte, el objeto lo tiene en cuenta")
+    finally:
+        handlers.forget_deferred()
+        handlers.forget_reported()
+        handlers.forget_played()
+        handlers._played.clear()
+        for timer in (handlers.publish_played, handlers.publish_deferred,
+                      handlers.publish_edits):
+            if bpy.app.timers.is_registered(timer):
+                bpy.app.timers.unregister(timer)
+        scene.uuid = ""
+        purge(bpy)
+
+
+def entering(bpy):
+    """The Client is left in the scene that the Host is looking at."""
+    from unittest import mock
+    from multi_user import handlers, live_sync, timers
+    section("P5b-06: entrar en la escena del Host")
+    purge(bpy)
+    window = bpy.context.window_manager.windows[0]
+    first, session = bpy.context.scene, handlers.session
+    kept_name = first.name
+
+    def graph(**scenes):
+        return {scene.uuid: SimpleNamespace(
+            instance=scene, data={"name": name}, uuid=scene.uuid)
+            for name, scene in scenes.items()}
+
+    def user(name, host=True):
+        return {"authoritative": host, "metadata": {"scene_current": name}}
+
+    def enter(users, nodes) -> bool:
+        with mock.patch.object(
+                session, "repository", SimpleNamespace(
+                    graph=nodes, remote=SimpleNamespace(online_users=users))):
+            return handlers.enter_host_scene()
+
+    def scene(name, uuid=""):
+        made = bpy.data.scenes.new(name)
+        made.uuid = uuid
+        return made
+
+    try:
+        start = scene("Scene de prueba")
+        window.scene = start
+        a, b = scene("a", "u a"), scene("b", "u b")
+        nodes = graph(a=a, b=b)
+        check(not enter({}, nodes) and window.scene == start,
+              "sin saber quien es el Host, espera")
+        check(not enter({"yo": user("b", False)}, nodes),
+              "otro Cliente no cuenta")
+        check(not enter({"h": {"authoritative": True, "metadata": {}}}, nodes),
+              "ni un Host que aun no dice su escena")
+        check(not enter({"h": user("c")}, nodes) and window.scene == start,
+              "si la escena no ha llegado, espera")
+        check(enter({"yo": user("a", False), "h": user("b")}, nodes)
+              and window.scene == b, "entra en la escena del Host")
+        check("Scene de prueba" not in bpy.data.scenes,
+              "y desaparece la vacia que le sobraba")
+        check(set(nodes) == {"u a", "u b"} and a.name == "a",
+              "las del Host se conservan")
+
+        check(enter({"h": user("a")}, nodes) and window.scene == a
+              and b.name == "b",
+              "una escena vacia del Host no se borra")
+
+        full = scene("con contenido")
+        full.collection.objects.link(cube(bpy, "suyo"))
+        window.scene = full
+        check(enter({"h": user("b")}, nodes)
+              and "con contenido" in bpy.data.scenes,
+              "ni una que tenga objetos")
+        for name, fill in (
+                ("con coleccion", lambda one: one.collection.children.link(
+                    bpy.data.collections.new("vacia"))),
+                ("con tiras", lambda one: one.sequence_editor_create()
+                    .strips.new_effect("c", 'COLOR', 1, 1, length=9))):
+            one = scene(name)
+            fill(one)
+            window.scene = one
+            check(enter({"h": user("b")}, nodes) and name in bpy.data.scenes,
+                  f"ni una {name}")
+
+        # The name that the Client gave it can be another one.
+        renamed = scene("Scene", "u scene")
+        window.scene = a
+        check(enter({"h": user("Scene")}, graph(Scene=renamed))
+              and window.scene == renamed,
+              "se busca por el nombre que tiene en el Host")
+
+        calls = []
+        timer = timers.ClientUpdate()
+        with mock.patch.object(timers.utils, "flush_history",
+                               lambda: calls.append("historial")), \
+                mock.patch.object(live_sync, "is_host", lambda: False), \
+                mock.patch.object(timers.handlers, "enter_host_scene",
+                                  lambda: False):
+            timer.enter()
+            check(not timer.entered and not calls, "si falta algo, reintenta")
+
+            def late():
+                window.scene = b
+                return True
+
+            with mock.patch.object(timers.handlers, "enter_host_scene", late):
+                timer.enter()
+            check(timer.entered and calls == ["historial"],
+                  "si entra tarde, deshacer no trae la escena de antes")
+            with mock.patch.object(live_sync, "is_host", lambda: True):
+                timer = timers.ClientUpdate()
+                timer.enter()
+                check(timer.entered and window.scene == b,
+                      "el Host se queda donde esta")
+    finally:
+        window.scene = first
+        for one in list(bpy.data.scenes):
+            if one != first:
+                bpy.data.scenes.remove(one)
+        for collection in list(bpy.data.collections):
+            bpy.data.collections.remove(collection)
+        first.name = kept_name
+        purge(bpy)
+
+
+def selection_after_undo(bpy):
+    """What the Client has selected is drawn with other datablocks after an
+    undo in the Host."""
+    from unittest import mock
+    from multi_user import presence
+    section("P5b-06: la seleccion del Cliente tras deshacer")
+    purge(bpy)
+    data = {"selected_objects": ["u uno", "u dos"]}
+    try:
+        for name in ("uno", "dos"):
+            cube(bpy, name).uuid = f"u {name}"
+        widget = presence.UserSelectionWidget("cliente")
+
+        def names():
+            return [obj.name if obj else None
+                    for obj in widget.selected_objects]
+
+        with mock.patch.object(presence.UserSelectionWidget, "data", data), \
+                mock.patch.object(
+                    presence, "find_from_attr",
+                    side_effect=presence.find_from_attr) as search:
+            check(names() == ["uno", "dos"], "los encuentra")
+            search.reset_mock()
+            check(names() == ["uno", "dos"] and not search.called,
+                  "sin buscarlos en cada redibujado")
+            bpy.data.objects.remove(bpy.data.objects["uno"])
+            check(names() == [None, "dos"], "si uno se borra, no falla")
+            cube(bpy, "uno").uuid = "u uno"
+            check(names() == ["uno", "dos"], "y si vuelve, se dibuja otra vez")
+    finally:
+        purge(bpy)
+
+
+def apply_delay(bpy):
+    """The Client applies what arrives at once, and does not fill the log."""
+    from unittest import mock
+    from multi_user import timers, utils
+    from replication.constants import FETCHED, STATE_ACTIVE
+    section("P5b-06: Apply delay y los errores al aplicar")
+    settings = utils.get_preferences()
+    check(settings.bl_rna.properties["depsgraph_update_rate"].default == 0
+          and settings.depsgraph_update_rate == 0, "de fabrica vale 0")
+    check(not settings.sync_flags.bl_rna.properties[
+        "sync_during_editmode"].default, "Edit mode updates sigue desactivado")
+
+    node = SimpleNamespace(uuid="u", state=FETCHED, data={"a": 1},
+                           instance=None, dependencies=[])
+    graph = mock.MagicMock()
+    graph.keys.return_value, graph.get.return_value = ["u"], node
+    graph.rbfs_from.return_value = []
+    tried, errors = [], []
+
+    def fail(*args, **kwargs):
+        tried.append(1)
+        raise RuntimeError("a proposito")
+
+    with mock.patch.object(timers, "session", SimpleNamespace(
+            state=STATE_ACTIVE, repository=mock.MagicMock(graph=graph))), \
+            mock.patch.object(timers.porcelain, "apply", fail), \
+            mock.patch.object(timers.logging, "error",
+                              lambda *a, **k: errors.append(a)):
+        timer = timers.ApplyTimer()
+        for _ in range(5):
+            timer.execute()
+        check(len(tried) == 5 and len(errors) == 1,
+              f"5 intentos y un solo error escrito: {len(errors)}")
+        node.data = {"a": 2}
+        timer.execute()
+        timer.execute()
+        check(len(errors) == 2, "otro dato que falla se escribe tambien")
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -2277,7 +2663,8 @@ def main():
                  panels, item_lists, missing_pieces, animated_groups, parents,
                  parent_order, drivers, late_drivers, paths, files,
                  missing_files, strips, scenes, scenes_in_session,
-                 rigs_elsewhere, boneless, undone_copy, package):
+                 rigs_elsewhere, boneless, undone_copy, package,
+                 played_edits, entering, selection_after_undo, apply_delay):
         try:
             test(bpy)
         except Exception:
