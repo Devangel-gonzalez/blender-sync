@@ -1003,6 +1003,14 @@ def dump_pose_bone(bone: bpy.types.PoseBone) -> dict:
     return dumped
 
 
+def load_transform(data: dict, datablock: bpy.types.Object):
+    transform = data.get("transforms", None)
+    if transform:
+        datablock.matrix_parent_inverse = mathutils.Matrix(
+            transform["matrix_parent_inverse"])
+        datablock.matrix_basis = mathutils.Matrix(transform["matrix_basis"])
+
+
 def dump_settings(datablock: bpy.types.Object) -> dict:
     """What an object holds, except the parts that take long to read: see
     BlObject.dump."""
@@ -1338,12 +1346,7 @@ class BlObject(ReplicatedDatablock):
         # PHYSICS
         load_physics(data, datablock)
 
-        transform = data.get("transforms", None)
-        if transform:
-            datablock.matrix_parent_inverse = mathutils.Matrix(
-                transform["matrix_parent_inverse"]
-            )
-            datablock.matrix_basis = mathutils.Matrix(transform["matrix_basis"])
+        load_transform(data, datablock)
 
     @staticmethod
     def dump(datablock: object) -> dict:

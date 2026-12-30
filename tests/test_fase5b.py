@@ -45,6 +45,8 @@ P5b-07: an undo in the Client, and deleting all the keyframes of something.
 
 P5b-07b: an undo in the Client takes back its own edits, its keyframe
 editors follow the live channel, and dragging the frame range is sent once.
+P5b-07c: the poses arrive and are applied without a wait, the temporary curves
+are kept, and an undo in the Client does not read a rig whole.
 
 Look for the final `RESULT: PASS` line.
 """
@@ -2771,12 +2773,12 @@ def own_edits_undone(bpy):
         bpy.context.view_layer.objects.active = (
             data.objects[names[0]] if names else None)
 
-    def did(*names, reshaped=()):
+    def did(*names, reshaped=(), operator="OBJECT_OT_uno"):
         """An operator has finished, with this selected."""
         select(*names)
         client_undo.note_updates(SimpleNamespace(
             updates=[SimpleNamespace(id=mesh) for mesh in reshaped]))
-        client_undo.note_operator()
+        client_undo.note_operators([operator])
 
     def where(name):
         return [round(value, 3) for value in data.objects[name].location]
@@ -2923,15 +2925,15 @@ def own_edits_undone(bpy):
                   "sin nada propio que deshacer, no cambia nada")
 
             for playing in (False, True):
-                with mock.patch.object(handlers, "operator_finished",
-                                       lambda: True), \
-                        mock.patch.object(client_undo, "note_operator") as note:
+                with mock.patch.object(handlers, "finished_operators",
+                                       lambda: ["uno"]), \
+                        mock.patch.object(client_undo, "note_operators") as note:
                     if playing:
                         handlers.track_frame(
                             scene, bpy.context.view_layer.depsgraph)
                     else:
                         handlers.on_scene_update(scene)
-                check(note.called, "se recuerda cada operacion"
+                check(note.call_args == mock.call(["uno"]), "se recuerda cada operacion"
                       + (" al reproducir" if playing else ""))
     finally:
         client_undo.start()
@@ -3053,6 +3055,285 @@ def scene_dragged(bpy):
         purge(bpy)
 
 
+def poses_at_once(bpy):
+    """What the Host sends arrives at once, and while the Client plays it is
+    applied along with the next frame."""
+    import queue
+    import time
+    from types import SimpleNamespace
+    from unittest import mock
+    from multi_user import handlers, live_sync
+    from replication.constants import STATE_ACTIVE
+    section("P5b-07c: cada pose llega y se aplica sin esperar")
+    broadcaster = live_sync.LiveSyncBroadcaster(0)
+    broadcaster.start()
+    broadcaster.port = broadcaster._listener.getsockname()[1]
+    receiver = live_sync.LiveSyncReceiver("127.0.0.1", broadcaster.port)
+    receiver.start()
+    try:
+        end = time.monotonic() + 5
+        while not broadcaster.client_count and time.monotonic() < end:
+            time.sleep(0.01)
+        waits = []
+        for index in range(15):
+            time.sleep(0.02)
+            start = time.monotonic()
+            broadcaster.broadcast({"index": index})
+            try:
+                message = receiver.inbox.get(timeout=2)
+            except queue.Empty:
+                break
+            waits.append(time.monotonic() - start)
+        check(len(waits) == 15 and message == {"index": 14},
+              "llegan todas y en orden")
+        check(len(waits) == 15 and sorted(waits)[7] < 0.03,
+              f"sin esperar a la siguiente tanda: {sorted(waits)[7]:.3f} s")
+    finally:
+        start = time.monotonic()
+        broadcaster.stop()
+        stopped = time.monotonic() - start
+        receiver.stop()
+    check(stopped < 1, "y se detiene al momento")
+
+    engine, clock = live_sync.LiveSyncEngine(), [100.0]
+    engine.receiver = SimpleNamespace(inbox=queue.Queue())
+    applied = []
+
+    def put(count, uuid="u"):
+        for index in range(count):
+            engine.receiver.inbox.put({
+                "channel": live_sync.CHANNEL, "kind": "object_transform",
+                "action": "update", "object_uuid": uuid, "frame": index})
+
+    def tick(seconds):
+        """The timer runs after this time. The frames that it applies."""
+        clock[0] += seconds
+        applied.clear()
+        engine._tick()
+        return [message["frame"] for message in applied]
+
+    playing = [True]
+    with mock.patch.object(engine, "_sync_transport", lambda: True), \
+            mock.patch.object(engine, "_runtime_settings", lambda:
+                              SimpleNamespace(pose_live_sync=True)), \
+            mock.patch.object(engine.object_applier, "apply", applied.append), \
+            mock.patch.object(live_sync.time, "monotonic", lambda: clock[0]), \
+            mock.patch.object(live_sync, "engine", engine), \
+            mock.patch.object(live_sync, "is_host", lambda: False), \
+            mock.patch.object(handlers, "is_playing", lambda: playing[0]), \
+            mock.patch.multiple(handlers.session, _state=STATE_ACTIVE):
+        put(1)
+        check(tick(0) == [0], "sin reproducir se aplica al momento")
+        put(3)
+        applied.clear()
+        handlers.apply_live(None)
+        check([message["frame"] for message in applied] == [2],
+              "al reproducir, antes del fotograma, y solo lo ultimo")
+        put(1)
+        check(tick(0.05) == [], "no entre dos fotogramas")
+        check(tick(0.3) == [0], "si la reproduccion se detiene, tampoco espera")
+        playing[0] = False
+        put(1)
+        applied.clear()
+        handlers.apply_live(None)
+        check(not applied, "un cambio de fotograma sin reproducir no lo adelanta")
+        tick(0.3)
+        put(2000)
+        put(2000, "otro")
+        check(tick(0.3) == [1999, 1999] and engine.receiver.inbox.empty(),
+              "lo acumulado se aplica de una vez")
+
+
+def temporary_curves_kept(bpy):
+    """The temporary curves stay while something is selected in the Host: only
+    their keyframe moves with its frame."""
+    from unittest import mock
+    from multi_user import live_sync
+    section("P5b-07c: las curvas temporales se conservan")
+    purge(bpy)
+    scene = bpy.context.scene
+
+    def curves(obj):
+        animation = obj.animation_data
+        action = animation.action if animation else None
+        if not action or not action.layers:
+            return {}
+        return {(curve.data_path, curve.array_index):
+                [(point.co.x, round(point.co.y, 4), point.handle_left_type)
+                 for point in curve.keyframe_points]
+                for curve in action.layers[0].strips[0].channelbags[0].fcurves}
+
+    posed = rig(bpy, "rig", "rig")
+    bone = posed.pose.bones["hueso"]
+    for frame in (1, 10):
+        bone.location.y = frame
+        bone.keyframe_insert("location", frame=frame)
+    still, moving = cube(bpy, "quieto"), cube(bpy, "animado")
+    for frame in (1, 10):
+        moving.location.x = frame
+        moving.keyframe_insert("location", frame=frame)
+    for obj in (posed, still, moving):
+        obj.uuid = obj.name
+    before = {obj.name: curves(obj) for obj in (posed, still, moving)}
+    actions = set(bpy.data.actions)
+
+    def message(obj, action, frame):
+        data = {"channel": live_sync.CHANNEL, "action": action, "frame": frame,
+                "location": (frame, 2, 3), "rotation_mode": "XYZ",
+                "rotation": (0, 0, 0), "scale": (1, 1, 1)}
+        if obj == posed:
+            return dict(data, armature_uuid=obj.uuid, bone_name="hueso")
+        return dict(data, object_uuid=obj.uuid)
+
+    bone.rotation_mode = "XYZ"
+    for obj in (posed, still, moving):
+        applier = (live_sync.ClientPoseApplier() if obj == posed
+                   else live_sync.ClientObjectApplier())
+        applier._armature_cache[obj.uuid] = obj
+        with mock.patch.object(live_sync, "_new_fcurve",
+                               wraps=live_sync._new_fcurve) as made:
+            applier.apply(message(obj, "start", 3))
+            applier.apply(message(obj, "update", 3))
+            count = made.call_count
+            action = obj.animation_data.action
+            for frame in (4, 10, 5):
+                applier.apply(message(obj, "update", frame))
+            check(count and made.call_count == count
+                  and obj.animation_data.action == action,
+                  f"{obj.name}: al cambiar de fotograma no se crean otras")
+        during = curves(obj)
+        shown = [points for points in during.values()
+                 if [point[0] for point in points if point[0] not in (1, 10)]
+                 != [5]]
+        check(during and not shown,
+              f"{obj.name}: un solo keyframe temporal, en el fotograma del Host")
+        scene.frame_set(5)
+        check(applier.untouched() == {tuple(applier._edits)[0]},
+              f"{obj.name}: esta donde dice el keyframe temporal")
+        target = bone if obj == posed else obj
+        target.location.x += 1
+        check(applier.untouched() == set(),
+              f"{obj.name}: se sabe si alguien lo movio en el Cliente")
+        applier.apply(message(obj, "end", 5))
+        check(curves(obj) == before[obj.name]
+              and set(bpy.data.actions) == actions,
+              f"{obj.name}: al deseleccionar no queda nada")
+
+    applier = live_sync.ClientObjectApplier()
+    applier._armature_cache["quieto"] = still
+    applier.apply(message(still, "start", 3))
+    applier.apply(message(still, "update", 3))
+    other = bpy.data.actions.new("otra")
+    still.animation_data.action = other
+    applier.apply(message(still, "update", 4))
+    applier.apply(message(still, "end", 4))
+    check(still.animation_data.action == other
+          and set(bpy.data.actions) == actions | {other},
+          "si el objeto cambia de Action, no queda nada en ninguna")
+    scene.frame_set(1)
+    purge(bpy)
+
+
+def quick_undo(bpy):
+    """Ctrl+Z in a Client reads a rig whole only if it may have been edited."""
+    from unittest import mock
+    from multi_user import client_undo, handlers, live_sync
+    from replication.constants import STATE_ACTIVE
+    section("P5b-07c: Ctrl+Z del Cliente sin leer el rig entero")
+    purge(bpy)
+    session, scene = handlers.session, bpy.context.scene
+    real = session.repository
+    try:
+        rig(bpy, "rig", "rig")
+        cube(bpy, "caja")
+        sent = Host().send(list(bpy.data.objects))
+        purge(bpy)
+        client = Client(sent)
+        client.link_roots()
+        client_undo.start()
+        bpy.context.view_layer.update()
+        posed, box = bpy.data.objects["rig"], bpy.data.objects["caja"]
+        bone = posed.pose.bones["hueso"]
+        node = client.repository.graph[posed.uuid]
+
+        def did(obj, *operators):
+            for other in bpy.context.view_layer.objects:
+                other.select_set(other == obj)
+            bpy.context.view_layer.objects.active = obj
+            client_undo.note_operators(operators)
+
+        with mock.patch.multiple(session, _state=STATE_ACTIVE), \
+                mock.patch.object(handlers.porcelain, "update_user_metadata"), \
+                mock.patch.object(live_sync, "is_host", lambda: False), \
+                mock.patch.object(
+                    client_undo, "is_as_received",
+                    wraps=client_undo.is_as_received) as compared:
+            bone.location.x = 2
+            did(posed, "TRANSFORM_OT_translate")
+            client_undo.undo()
+            check(bone.location.x == 0 and not compared.called,
+                  "mover un hueso se deshace sin comparar el rig")
+            box.location.x = 2
+            did(box, "TRANSFORM_OT_translate")
+            client_undo.undo()
+            check(box.location.x == 0 and not compared.called,
+                  "y mover un objeto, tampoco")
+
+            box.keyframe_insert("location", frame=1)
+            did(box, "ANIM_OT_keyframe_insert")
+            client_undo.undo()
+            check(not (box.animation_data and box.animation_data.action),
+                  "el primer keyframe de un objeto se quita")
+
+            bone.constraints.new("COPY_LOCATION")
+            did(posed, "TRANSFORM_OT_translate", "POSE_OT_constraint_add")
+            client_undo.undo()
+            check(not bone.constraints and compared.called,
+                  "otra operacion si se compara entera")
+
+            client_undo.note_operators([])
+            handlers.resolve_deps_graph(None)
+            handlers.undo_own_edit()
+            handlers.find_own_edits(bpy.context.view_layer.depsgraph)
+            check(not client_undo._steps, "un Ctrl+Z no cuenta como un cambio")
+
+            # Something that Blender never keeps as it was sent
+            known = node.data
+            node.data = dict(known, color=[2, 2, 2, "nunca"])
+            with mock.patch.object(client_undo, "load") as load:
+                for _ in range(2):
+                    did(posed, "OBJECT_OT_uno")
+                    client_undo.undo()
+                check(load.call_count == 1,
+                      "lo que Blender corrige se carga una sola vez")
+                posed.show_name = True
+                did(posed, "OBJECT_OT_uno")
+                client_undo.undo()
+                check(load.call_count == 2, "y despues se ve si cambia")
+            node.data = known
+            posed.show_name = False
+
+            applier = live_sync.engine.applier
+            applier._edits[posed.uuid, "hueso"] = edit = live_sync._BoneEdit(
+                posed, "hueso", 1)
+            bone.location.x = 3
+            box.location.x = 4
+            did(box, "TRANSFORM_OT_translate")
+            did(posed, "TRANSFORM_OT_translate")
+            with mock.patch.object(applier, "untouched",
+                                   lambda: {(posed.uuid, "hueso")}):
+                client_undo.note_live()
+            client_undo.undo()
+            check(edit and box.location.x == 0,
+                  "lo que mueve el Host en vivo no gasta un Ctrl+Z")
+            applier._edits.clear()
+    finally:
+        client_undo.start()
+        session.repository = real
+        scene.frame_set(1)
+        purge(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -3066,7 +3347,8 @@ def main():
                  rigs_elsewhere, boneless, undone_copy, package,
                  played_edits, entering, selection_after_undo, apply_delay,
                  undo_in_client, all_keys_deleted, own_edits_undone,
-                 keyframes_redrawn, scene_dragged):
+                 keyframes_redrawn, scene_dragged, poses_at_once,
+                 temporary_curves_kept, quick_undo):
         try:
             test(bpy)
         except Exception:

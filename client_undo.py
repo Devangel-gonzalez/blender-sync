@@ -23,6 +23,7 @@ worked on is remembered here, and an undo loads the data received for it.
 """
 
 import logging
+from itertools import islice
 
 import bpy
 from bpy.utils import escape_identifier
@@ -31,24 +32,39 @@ from replication.interface import session
 from . import live_sync, shared_data
 from .bl_types.bl_action import animated_paths, load_late_drivers
 from .bl_types.bl_collection import load_collection_objects
-from .bl_types.bl_object import CHANNELS
+from .bl_types.bl_object import CHANNELS, load_transform
 from .bl_types.edits import edits
 
 # As many as the steps that Blender keeps unless told otherwise.
 MAX_STEPS = 32
 
+# Operators that only move something or change keyframes. After them there is no
+# need to compare the rest of an object, which takes long with a rig.
+LIGHT_OPERATORS = (
+    'TRANSFORM_OT_', 'ANIM_OT_keyframe', 'ACTION_OT_', 'POSE_OT_loc_clear',
+    'POSE_OT_rot_clear', 'POSE_OT_scale_clear', 'POSE_OT_transforms_clear',
+    'POSE_OT_paste')
+
 # What each operator worked on: the uuids of the datablocks that may be edited,
-# those of the deleted ones, and the session_uid of the objects it added.
+# those of the objects that may only be posed or moved, those of the deleted
+# ones, and the session_uid of the objects it added.
 _steps = []
 # session_uid of the objects that there were after the last operator.
 _objects = set()
 # uuids of the meshes, curves... reported as edited since the last operator.
 _reshaped = set()
+# uuid of the datablocks that Blender never keeps as the Host sent them: the data
+# received, and what is read after loading it.
+_corrected = {}
+# Keys of the temporary keyframes that were shown before the undo in course.
+_live = set()
 
 
 def start():
     """Forget what was done before, and take the objects there are as given."""
     _steps.clear()
+    _corrected.clear()
+    _live.clear()
     _reshaped.clear()
     _objects.clear()
     _objects.update(obj.session_uid for obj in bpy.data.objects)
@@ -64,12 +80,15 @@ def note_updates(depsgraph):
                 _reshaped.add(uuid)
 
 
-def note_operator():
-    """An operator has finished: remember what it worked on, which is what is
-    selected now, what is new and what is gone."""
+def note_operators(names):
+    """These operators have finished: remember what they worked on, which is
+    what is selected now, what is new and what is gone."""
+    if not names:
+        return
+    light = all(name.startswith(LIGHT_OPERATORS) for name in names)
     graph = session.repository.graph
     objects = bpy.context.view_layer.objects
-    edited, added = [], []
+    edited, moved, added = [], [], []
     for obj in {*objects.selected, objects.active} - {None}:
         if not is_received(obj):
             if obj.session_uid not in _objects:
@@ -79,20 +98,33 @@ def note_operator():
         action = animation.action if animation else None
         if action and graph.get(action.uuid):
             edited.append(action.uuid)
+        received = (graph[obj.uuid].data or {}).get('animation_data') or {}
+        if (light and obj.mode != 'EDIT' and received.get('action')
+                == (action.uuid if action else None)):
+            moved.append(obj.uuid)
+            continue
         if obj.data and obj.data.uuid in _reshaped:
             edited.append(obj.data.uuid)
         edited.append(obj.uuid)
 
-    known = {uuid for step in _steps for uuid in step[1]}
+    known = {uuid for step in _steps for uuid in step[2]}
     deleted = [node.uuid for node in graph.values()
                if node.uuid not in known and is_gone(node)]
 
     _reshaped.clear()
     _objects.clear()
     _objects.update(obj.session_uid for obj in bpy.data.objects)
-    if edited or deleted or added:
-        _steps.append((edited, deleted, added))
+    if edited or moved or deleted or added:
+        _steps.append((edited, moved, deleted, added))
         del _steps[:-MAX_STEPS]
+
+
+def note_live():
+    """The temporary keyframes are about to go. What moves then was not posed
+    here, unless it was not where they said."""
+    _live.clear()
+    for applier in (live_sync.engine.applier, live_sync.engine.object_applier):
+        _live.update(applier.untouched())
 
 
 def undo():
@@ -104,7 +136,7 @@ def undo():
         # What is being edited can't be loaded. It is once it leaves the mode.
         return
     while _steps:
-        edited, deleted, added = _steps.pop()
+        edited, moved, deleted, added = _steps.pop()
         undone = 0
         for obj in list(bpy.data.objects):
             if obj.session_uid in added:
@@ -119,14 +151,19 @@ def undo():
                      if graph.get(uuid) and not is_missing(graph[uuid])]
             undone += sum(map(take_back, nodes))
             load_late_drivers()
-            undone += take_back_poses(
-                [node for node in nodes
-                 if isinstance(node.instance, bpy.types.Object)])
+            moved = [graph[uuid] for uuid in moved
+                     if graph.get(uuid) and not is_missing(graph[uuid])]
+            undone += sum(map(take_back_transform, moved))
+            undone += take_back_poses(moved + [
+                node for node in nodes
+                if isinstance(node.instance, bpy.types.Object)])
         except Exception as e:
             logging.error(f"Undo: {e!r}", exc_info=True)
         # They are as in the Host now, so there is no need to look at them again.
+        compared = {*edited, *(node.uuid for node in moved)}
         for step in _steps:
             step[0][:] = [uuid for uuid in step[0] if uuid not in edited]
+            step[1][:] = [uuid for uuid in step[1] if uuid not in compared]
         if undone:
             logging.info(f"Undo: {undone} datablock(s) as in the Host")
             return
@@ -153,9 +190,12 @@ def is_missing(node) -> bool:
 
 
 def is_as_received(node) -> bool:
+    received, data = _corrected.get(node.uuid, (None, None))
+    if received is not node.data:
+        data = node.data
     if isinstance(node.instance, (bpy.types.Object, bpy.types.Armature)):
-        return not any(edits(node.instance, node.data, False))
-    return read(node) == node.data
+        return not any(edits(node.instance, data, False))
+    return read(node) == data
 
 
 def read(node) -> dict:
@@ -169,7 +209,20 @@ def take_back(node) -> bool:
         return False
     before = read(node)
     load(node)
-    return read(node) != before
+    after = read(node)
+    _corrected[node.uuid] = node.data, after
+    return after != before
+
+
+def take_back_transform(node) -> bool:
+    """For an object without animation. The second thing that is compared is
+    where it is."""
+    if not any(islice(edits(node.instance, node.data, False), 1, 2)):
+        return False
+    before = node.instance.matrix_basis.copy()
+    load_transform(node.data, node.instance)
+    return ((node.uuid,) not in _live and not live_sync.matrices_equal(
+        before, node.instance.matrix_basis))
 
 
 def take_back_poses(nodes) -> bool:
@@ -189,7 +242,7 @@ def take_back_poses(nodes) -> bool:
                 if (path + key not in animated
                         and tuple(getattr(bone, key)) != tuple(dumped[key])):
                     setattr(bone, key, dumped[key])
-                    changed = True
+                    changed |= (node.uuid, name) not in _live
         if animated:
             before.append((obj, placements(obj)))
 
@@ -202,9 +255,10 @@ def take_back_poses(nodes) -> bool:
 
 
 def placements(obj) -> list:
-    return [obj.matrix_basis.copy()] + [
+    return [obj.matrix_basis.copy()] * ((obj.uuid,) not in _live) + [
         bone.matrix_basis.copy() for bone in (obj.pose.bones if obj.pose
-                                              else ())]
+                                              else ())
+        if (obj.uuid, bone.name) not in _live]
 
 
 def load(node):

@@ -658,6 +658,13 @@ def track_frame(scene, depsgraph=None):
         find_played_edits(depsgraph)
 
 
+@persistent
+def apply_live(*_):
+    if (session and session.state == STATE_ACTIVE
+            and not live_sync.is_host() and is_playing()):
+        live_sync.engine.apply_with_frame()
+
+
 def is_playing() -> bool:
     manager = bpy.context.window_manager
     return bool(manager) and any(
@@ -667,24 +674,31 @@ def is_playing() -> bool:
 def operator_finished() -> bool:
     """Whether an operator that can edit something, or an undo, has finished
     since the last call."""
-    global _last_operator, _undone
-    known, undone = _last_operator, _undone
-    _last_operator, _undone = None, False
-    finished = undone
+    global _undone
+    undone, _undone = _undone, False
+    return bool(finished_operators()) or undone
+
+
+def finished_operators() -> list:
+    """Names of the operators that can edit something and have finished since
+    the last call."""
+    global _last_operator
+    known, _last_operator = _last_operator, None
+    names = []
     for operator in reversed(bpy.context.window_manager.operators):
         pointer = operator.as_pointer()
         _last_operator = _last_operator or pointer
         if pointer == known:
             break
-        finished |= 'select' not in operator.bl_idname.lower()
-    return finished
+        if 'select' not in operator.bl_idname.lower():
+            names.append(operator.bl_idname)
+    return names
 
 
 def find_own_edits(depsgraph):
     """Remember what is edited in a Client, for the next undo."""
     client_undo.note_updates(depsgraph)
-    if operator_finished():
-        client_undo.note_operator()
+    client_undo.note_operators(finished_operators())
 
 
 def find_played_edits(depsgraph):
@@ -767,8 +781,8 @@ def keep_received(*_):
     apart: see client_undo."""
     if (session and session.state == STATE_ACTIVE
             and not live_sync.is_host()):
-        if operator_finished():
-            client_undo.note_operator()
+        client_undo.note_operators(finished_operators())
+        client_undo.note_live()
         # The temporary keyframes come back with the next live update
         live_sync.engine.applier.cleanup()
         live_sync.engine.object_applier.cleanup()
@@ -935,6 +949,7 @@ def register():
 
     bpy.app.handlers.load_pre.append(load_pre_handler)
     bpy.app.handlers.frame_change_pre.append(update_client_frame)
+    bpy.app.handlers.frame_change_pre.append(apply_live)
     bpy.app.handlers.frame_change_post.append(track_frame)
     bpy.app.handlers.animation_playback_pre.append(forget_played)
     bpy.app.handlers.animation_playback_post.append(finish_played)
@@ -951,6 +966,7 @@ def unregister():
 
     bpy.app.handlers.load_pre.remove(load_pre_handler)
     bpy.app.handlers.frame_change_pre.remove(update_client_frame)
+    bpy.app.handlers.frame_change_pre.remove(apply_live)
     bpy.app.handlers.frame_change_post.remove(track_frame)
     bpy.app.handlers.animation_playback_pre.remove(forget_played)
     bpy.app.handlers.animation_playback_post.remove(finish_played)

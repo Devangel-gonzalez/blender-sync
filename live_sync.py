@@ -63,7 +63,9 @@ UPDATE_INTERVAL = 1.0 / 60.0  # max pose update rate sent over the wire
 TIMER_INTERVAL = 1.0 / 60.0  # main-thread tick rate
 SOCKET_TIMEOUT = 1.0  # per-client send timeout on the broadcaster
 RECONNECT_INTERVAL = 1.0  # viewer reconnect backoff
-MAX_DRAIN_PER_TICK = 256  # inbox messages applied in a single tick
+# Seconds after a frame change of the playback during which only the next one
+# applies what has arrived: see LiveSyncEngine.apply_with_frame.
+FRAME_DRAIN_TIMEOUT = 0.25
 
 # Live sync state machine
 IDLE = "IDLE"
@@ -242,7 +244,8 @@ class LiveSyncBroadcaster:
     """Owns the live sync TCP port and fans messages out to every viewer.
 
     A single background thread accepts connections and flushes the outbound
-    deque; the main thread only ever appends to that deque.
+    deque as soon as there is something in it; the main thread only ever
+    appends to that deque.
     """
 
     def __init__(self, port: int):
@@ -250,6 +253,7 @@ class LiveSyncBroadcaster:
         self._listener = None
         self._clients = []
         self._outbound = collections.deque()
+        self._pending = threading.Event()  # there is something to send
         self._stop = threading.Event()
         self._thread = None
 
@@ -262,8 +266,8 @@ class LiveSyncBroadcaster:
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._listener.bind(("0.0.0.0", self.port))
         self._listener.listen(16)
-        # Paces the service loop and lets stop() interrupt a blocking accept.
-        self._listener.settimeout(0.1)
+        # The loop waits for something to send, not for a viewer to connect.
+        self._listener.setblocking(False)
         self._stop.clear()
         self._thread = threading.Thread(
             target=self._service_loop,
@@ -276,12 +280,16 @@ class LiveSyncBroadcaster:
     def broadcast(self, payload: dict):
         """Queue one message for every connected viewer (main thread)."""
         self._outbound.append(encode_message(payload))
+        self._pending.set()
 
     def _service_loop(self):
         while not self._stop.is_set():
+            # Without anything to send, look for new viewers this often.
+            self._pending.wait(0.1)
+            self._pending.clear()
             try:
                 conn, _addr = self._listener.accept()
-            except socket.timeout:
+            except BlockingIOError:
                 conn = None
             except OSError:
                 break
@@ -317,6 +325,7 @@ class LiveSyncBroadcaster:
 
     def stop(self):
         self._stop.set()
+        self._pending.set()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
             self._thread = None
@@ -1227,17 +1236,20 @@ class ClientPoseApplier:
         if not message.get("matrix_basis") and message.get("rotation") is None:
             return
 
-        if frame != edit.frame or edit.target not in (
-                None, self._target(armature)):
-            # Host scrubbed mid-edit, or changed the Action: move the overlay
-            # there and put the previous one back exactly as it was.
-            self._restore(edit)
-            edit.frame = frame
-            edit.backups.clear()
-            edit.created_curves.clear()
-            edit.direct_matrix = None
-
+        self._move(edit, frame)
         self._write_pose(edit, bone, message)
+
+    def _move(self, edit, frame: int):
+        """The Host scrubbed mid-edit, or changed the Action: have the overlay
+        written there, and leave what it was in exactly as it was.
+
+        While the Action is the same its curves are kept: adding or removing
+        one has Blender build the relations of the whole scene again."""
+        if edit.target not in (None, self._target(edit.armature)):
+            self._restore(edit)
+        elif frame != edit.frame:
+            self._restore_points(edit)
+        edit.frame = frame
 
     def _on_end(self, key, message):
         # Record the end before anything else, including when there is no
@@ -1430,18 +1442,9 @@ class ClientPoseApplier:
 
     # -- restoring -------------------------------------------------------- #
 
-    def _restore(self, edit: _BoneEdit):
-        """Put the viewer's animation back exactly as it was before the overlay."""
-        if edit.direct_matrix is not None:
-            try:
-                bone = edit.armature.pose.bones.get(edit.bone_name)
-                if bone is not None:
-                    self._suppress_depsgraph(edit.armature)
-                    bone.matrix_basis = edit.direct_matrix
-            except ReferenceError:
-                pass
-            edit.direct_matrix = None
-
+    def _restore_points(self, edit: _BoneEdit):
+        """Put the keyframes back as they were before the overlay, and return
+        the F-Curves that held it, if they are still there."""
         try:
             fcurves = self._written_fcurves(edit)
         except ReferenceError:
@@ -1475,6 +1478,23 @@ class ClientPoseApplier:
                 except (ReferenceError, RuntimeError, TypeError):
                     continue
 
+        edit.backups.clear()
+        return fcurves
+
+    def _restore(self, edit: _BoneEdit):
+        """Put the viewer's animation back exactly as it was before the overlay."""
+        if edit.direct_matrix is not None:
+            try:
+                bone = edit.armature.pose.bones.get(edit.bone_name)
+                if bone is not None:
+                    self._suppress_depsgraph(edit.armature)
+                    bone.matrix_basis = edit.direct_matrix
+            except ReferenceError:
+                pass
+            edit.direct_matrix = None
+
+        fcurves = self._restore_points(edit)
+        if fcurves is not None:
             for data_path, array_index in list(edit.created_curves):
                 try:
                     fcurve = fcurves.find(data_path, index=array_index)
@@ -1484,7 +1504,6 @@ class ClientPoseApplier:
                     continue
 
         edit.created_curves.clear()
-        edit.backups.clear()
         edit.target = None
         self._release_temp_action(edit)
 
@@ -1501,6 +1520,26 @@ class ClientPoseApplier:
         self._temp_actions.clear()
         self._armature_cache.clear()
         self.state = IDLE
+
+    def untouched(self) -> set:
+        """Keys of what is where its temporary keyframes say: nobody has moved
+        it in this viewer since they were evaluated."""
+        frame = bpy.context.scene.frame_current_final
+        keys = set()
+        for key, edit in self._edits.items():
+            try:
+                fcurves = self._written_fcurves(edit) or ()
+                values = [
+                    (edit.armature.path_resolve(curve.data_path),
+                     curve.array_index, curve.evaluate(frame))
+                    for curve in fcurves
+                    if (curve.data_path, curve.array_index) in edit.backups]
+            except (ReferenceError, ValueError):
+                continue
+            if all(abs(value[index] - keyed) < _MATRIX_EPSILON
+                   for value, index, keyed in values):
+                keys.add(key)
+        return keys
 
     def invalidate_overlays(self, reason: str, actions=None):
         """Drop overlays WITHOUT restoring them: those written into one of the
@@ -1932,13 +1971,7 @@ class ClientObjectApplier(ClientPoseApplier):
         frame = int(message.get("frame", edit.frame))
         if not message.get("matrix_basis") and message.get("rotation") is None:
             return
-        if frame != edit.frame or edit.target not in (
-                None, self._target(obj)):
-            self._restore(edit)
-            edit.frame = frame
-            edit.backups.clear()
-            edit.created_curves.clear()
-            edit.direct_matrix = None
+        self._move(edit, frame)
         self._write_object(edit, obj, message)
 
     @staticmethod
@@ -2029,6 +2062,7 @@ class LiveSyncEngine:
         self._is_host = False
         self._endpoint = None
         self._last_tick_error_log = 0.0
+        self._last_frame_drain = 0.0
 
     # -- transport -------------------------------------------------------- #
 
@@ -2125,12 +2159,22 @@ class LiveSyncEngine:
             # one of the two streamers is ever INTERACTING at a time.
             self.object_streamer.tick(self.broadcaster)
         else:
-            self._drain_inbox()
+            if (time.monotonic() - self._last_frame_drain
+                    > FRAME_DRAIN_TIMEOUT):
+                self._drain_inbox()
             if not pose_sync_enabled:
                 if self.applier.state != IDLE:
                     self.applier.cleanup()
                 if self.object_applier.state != IDLE:
                     self.object_applier.cleanup()
+
+    def apply_with_frame(self):
+        """Apply what has arrived right before the playback evaluates the next
+        frame. Between two frames, the one on screen would be evaluated and
+        drawn again with another pose, which is seen as a flicker."""
+        if self.receiver is not None:
+            self._last_frame_drain = time.monotonic()
+            self._drain_inbox()
 
     def _drain_inbox(self):
         inbox = self.receiver.inbox
@@ -2138,7 +2182,7 @@ class LiveSyncEngine:
             return
 
         batch = []
-        for _ in range(MAX_DRAIN_PER_TICK):
+        for _ in range(inbox.qsize()):
             try:
                 batch.append(inbox.get_nowait())
             except queue.Empty:
@@ -2163,16 +2207,12 @@ class LiveSyncEngine:
                 return ("object_transform", message.get("object_uuid"))
             return ("pose", message.get("armature_uuid"), message.get("bone_name"))
 
-        superseded = set()
-        for i, message in enumerate(batch):
-            if message.get("action") != "update":
-                continue
-            key = _entity_key(message)
-            for later in range(len(batch) - 1, i, -1):
-                other = batch[later]
-                if other.get("action") == "update" and _entity_key(other) == key:
-                    superseded.add(i)
-                    break
+        newest = {_entity_key(message): i for i, message in enumerate(batch)
+                  if message.get("action") == "update"}
+        superseded = {
+            i for i, message in enumerate(batch)
+            if message.get("action") == "update"
+            and newest[_entity_key(message)] != i}
 
         for i, message in enumerate(batch):
             if i in superseded:
