@@ -27,6 +27,7 @@ from replication.exception import ContextError, NonAuthorizedOperationError
 from replication.interface import session
 
 from . import client_undo, live_sync, shared_data, utils
+from .bl_types.bl_action import animated_paths
 from .bl_types.bl_image import packed_looks_unchanged
 from .bl_types.bl_object import keeping_pose
 from .bl_types.edits import edits
@@ -70,6 +71,8 @@ _last_frame_change = 0.0
 # compared with their last commit: uuid -> whether the live channel carries
 # their transform.
 _reported = {}
+# Names of the bones selected in them, which may have been posed.
+_posed = {}
 # Those of them whose mesh, curve... was sent too: applying the transform
 # (Ctrl+A) changes both, and one without the other would be wrong.
 _reshaped = set()
@@ -526,6 +529,9 @@ def report(datablock):
     global _last_report, _comparing
     uuid = datablock.uuid
     _reported[uuid] = _reported.get(uuid, False) or live_sync.is_live(datablock)
+    if getattr(datablock, 'mode', None) == 'POSE':
+        _posed.setdefault(uuid, set()).update(
+            bone.name for bone in datablock.pose.bones if bone.select)
     _last_report = time.monotonic()
     if _comparing and _comparing[0] == uuid:
         _comparing = None
@@ -559,10 +565,12 @@ def publish_edits():
             node = session.repository.graph.get(uuid)
             if not node or not node.instance or not node.data:
                 del _reported[uuid]
+                _posed.pop(uuid, None)
                 continue
             _comparing = (uuid, edits(
                 node.instance, node.data,
-                _reported[uuid] and uuid not in _reshaped))
+                _reported[uuid] and uuid not in _reshaped,
+                _posed.get(uuid, ())))
         uuid, steps = _comparing
         try:
             edited = next(steps, None)
@@ -574,8 +582,10 @@ def publish_edits():
             live = _reported.pop(uuid) and uuid not in _reshaped
             _reshaped.discard(uuid)
             _comparing = None
-            if edited:
-                send_edit(session.repository.graph.get(uuid), live)
+            node = session.repository.graph.get(uuid)
+            if edited and node:
+                send_edit(node, live, _posed.get(uuid, ()))
+            _posed.pop(uuid, None)
         if time.monotonic() - start > DEFERRED_STEP_TIME:
             return 0.0
     return None
@@ -599,10 +609,9 @@ def next_reported():
     return waiting
 
 
-def send_edit(node, live: bool):
-    if node is None:
-        return
-    with keeping_pose(node.uuid, transform=live):
+def send_edit(node, live: bool, posed):
+    with keeping_pose(node.uuid, transform=live, posed=posed,
+                      animated=animated_paths(node.instance)):
         if send(node) and isinstance(node.instance, bpy.types.Armature):
             _reshaped.update(
                 uuid for uuid in _reported
@@ -621,6 +630,7 @@ def data_uuid(datablock):
 def forget_reported():
     global _comparing
     _reported.clear()
+    _posed.clear()
     _reshaped.clear()
     _comparing = None
 

@@ -21,6 +21,7 @@ import logging
 from contextlib import contextmanager
 
 import bpy
+import numpy as np
 from bpy_extras import anim_utils
 from deepdiff import Delta
 from replication.protocol import ReplicatedDatablock
@@ -44,6 +45,12 @@ KEYFRAME = [
     'type',
     'interpolation',
 ]
+
+SELECTION = (
+    'select_control_point',
+    'select_left_handle',
+    'select_right_handle',
+)
 
 # Interface state of a curve modifier.
 MODIFIER_UI = ('active', 'is_valid')
@@ -317,14 +324,41 @@ def drop_stale_curves(fcurves, dumped_fcurves: list):
             fcurves.remove(curve)
 
 
+@contextmanager
+def keeping_selection(points):
+    """Blender selects every keyframe it creates. Selected, after loading, are
+    only those at the frames where they were."""
+    count = len(points)
+    frames = np.empty(count * 2, dtype=np.float32)
+    points.foreach_get('co', frames)
+    frames = np.round(frames[::2], 2)
+    selected = {}
+    for part in SELECTION:
+        flags = np.empty(count, dtype=bool)
+        points.foreach_get(part, flags)
+        selected[part] = frames[flags]
+    yield
+    count = len(points)
+    frames = np.empty(count * 2, dtype=np.float32)
+    points.foreach_get('co', frames)
+    frames = np.round(frames[::2], 2)
+    for part, before in selected.items():
+        points.foreach_set(part, np.isin(frames, before))
+
+
 def load_fcurve(fcurve_data, fcurve):
-    """ Load a dumped fcurve
+    """ Load a dumped fcurve, keeping what this instance has selected
 
         :arg fcurve_data: a dumped fcurve
         :type fcurve_data: dict
         :arg fcurve: fcurve to dump
         :type fcurve: bpy.types.FCurve
     """
+    with keeping_selection(fcurve.keyframe_points):
+        _load_fcurve(fcurve_data, fcurve)
+
+
+def _load_fcurve(fcurve_data, fcurve):
     use_numpy = fcurve_data.get('use_numpy')
     keyframe_points = fcurve.keyframe_points
 

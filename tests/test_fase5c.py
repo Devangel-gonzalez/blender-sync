@@ -622,6 +622,42 @@ def dragged_away(bpy):
     purge(bpy)
 
 
+def selection_kept(bpy):
+    """What the Client has selected in the Dope Sheet when a curve reloads."""
+    section("P5c-02b: la seleccion de keyframes del Cliente")
+    from multi_user.bl_types import bl_action
+    purge(bpy)
+    obj = empty(bpy, "cosa", 1, 10, 40)
+    curve = curves_of(obj)[0]
+    data = bl_action.dump_fcurve(curve)
+    parts = bl_action.SELECTION
+
+    def select(*chosen):
+        for point in curve.keyframe_points:
+            for part in parts:
+                setattr(point, part, (round(point.co.x), part) in chosen)
+
+    def selected():
+        return {(round(point.co.x), part) for point in curve.keyframe_points
+                for part in parts if getattr(point, part)}
+
+    select()
+    bl_action.load_fcurve(data, curve)
+    check(not selected(), "nada seleccionado, y sigue asi")
+    chosen = {(10, parts[0]), (40, parts[2])}
+    select(*chosen)
+    bl_action.load_fcurve(data, curve)
+    check(selected() == chosen, "sigue seleccionado lo mismo")
+    select()
+    curve.keyframe_points.insert(20, 5)
+    bl_action.load_fcurve(data, curve)
+    check(not selected(), "el que se quita no deja a otros seleccionados")
+    curve.keyframe_points.clear()
+    bl_action.load_fcurve(data, curve)
+    check(not selected(), "los que llegan nuevos, sin seleccionar")
+    purge(bpy)
+
+
 def nodes_with_default_names(bpy):
     """A node is created with a default name, and then given its own."""
     section("P5c-02c: la animacion de un material sigue en su nodo")
@@ -668,6 +704,80 @@ def nothing_selected(bpy):
     check(obj.data.bones.active and not streamer._selected(),
           "y ninguno al deseleccionar, aunque siga activo")
     bpy.ops.object.mode_set(mode='OBJECT')
+    purge(bpy)
+
+
+def final_without_animation(bpy):
+    """What nothing animates stays where the Host confirms it."""
+    section("P5c-02b: sin animacion, lo que confirma el Host es definitivo")
+    from multi_user import handlers, live_sync
+    from multi_user.bl_types.bl_action import animated_paths
+    from multi_user.bl_types.bl_object import (BlObject, keeping_pose,
+                                               without_held)
+    from multi_user.bl_types.edits import edits
+
+    def told(obj, last):
+        """Whether it is sent, and what."""
+        handlers.forget_reported()
+        handlers.report(obj)
+        live = handlers._reported[obj.uuid]
+        posed = handlers._posed.get(obj.uuid, ())
+        with keeping_pose(obj.uuid, live, posed, animated_paths(obj)):
+            data = without_held(
+                last, dict(BlObject.dump(obj), uuid=obj.uuid))
+        return any(edits(obj, last, live, posed)), data
+
+    known, live_sync.is_live = live_sync.is_live, lambda datablock: True
+    try:
+        purge(bpy)
+        obj = empty(bpy, "cosa")
+        last = BlObject.dump(obj)
+        obj.location.x = 3
+        bpy.context.view_layer.update()
+        sent, data = told(obj, last)
+        check(sent and data["transforms"] != last["transforms"],
+              "un objeto sin Action se envia donde queda")
+        obj.keyframe_insert("hide_render", frame=1)
+        check(told(obj, last)[0], "tambien si su Action anima otra cosa")
+        obj.keyframe_insert("location", frame=1)
+        last = BlObject.dump(obj)
+        obj.location.x = 5
+        bpy.context.view_layer.update()
+        sent, data = told(obj, last)
+        check(not sent and data["transforms"] == last["transforms"],
+              "con keyframes, no")
+
+        purge(bpy)
+        obj = rig(bpy, "cosa", 1)
+        for curve in list(curves_of(obj)):
+            if '"uno"' in curve.data_path:
+                for bag in obj.animation_data.action.layers[0].strips[
+                        0].channelbags:
+                    bag.fcurves.remove(curve)
+        bpy.context.view_layer.objects.active = obj
+        bpy.ops.object.mode_set(mode='POSE')
+        last = BlObject.dump(obj)
+        bones = obj.pose.bones
+        for bone in bones:
+            bone.location.x += 2
+            bone.select = False
+        check(not told(obj, last)[0], "sin seleccionar huesos no se envia pose")
+        for bone in bones:
+            bone.select = True
+        sent, data = told(obj, last)
+        before, after = last["pose"]["bones"], data["pose"]["bones"]
+        check(sent and after["uno"]["location"] != before["uno"]["location"],
+              "el hueso sin curvas se envia donde queda")
+        check(after["dos"]["location"] == before["dos"]["location"],
+              "y el que tiene keyframes en la misma Action, no")
+        bones["uno"].location.x -= 2
+        check(not told(obj, last)[0], "si se cancela o deshace, no hay cambio")
+        bpy.ops.object.mode_set(mode='OBJECT')
+    finally:
+        live_sync.is_live = known
+        handlers.forget_reported()
+        if bpy.app.timers.is_registered(handlers.publish_edits):
+            bpy.app.timers.unregister(handlers.publish_edits)
     purge(bpy)
 
 
@@ -919,8 +1029,8 @@ def main():
 
     for test in (types_apart, type_by_registering, same_messages, one_place,
                  exact_curves, less_work, close_frames, without_action,
-                 dragged_away, nodes_with_default_names,
-                 nothing_selected,
+                 dragged_away, selection_kept, nodes_with_default_names,
+                 nothing_selected, final_without_animation,
                  incoming_action, dragging_waits, applying_rests,
                  elastic_period, odd_names):
         try:

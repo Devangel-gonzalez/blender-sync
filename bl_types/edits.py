@@ -28,12 +28,11 @@ the last data committed in short steps, and only committed if it was edited.
 import bpy
 from bpy.utils import escape_identifier
 
-from .bl_action import (DRIVER_IGNORE, animated_paths, dump_driver,
-                        has_action, has_driver)
+from .bl_action import DRIVER_IGNORE, animated_paths, dump_driver
 from .bl_armature import dump_rest_bone
 from .bl_object import (CHANNELS, dump_constraints, dump_key_block, dump_modifiers,
                         dump_point_weights, dump_pose_bone, dump_settings,
-                        weighted_points)
+                        moved_by_hand, moves, weighted_points)
 from .unchanged import STAMPS, read_only
 
 # Read in steps of their own. The rest of an object is read at once.
@@ -46,17 +45,18 @@ POINTS_PER_STEP = 500
 _missing = object()
 
 
-def edits(datablock, last: dict, live: bool):
+def edits(datablock, last: dict, live: bool, posed=()):
     """Compare an object or an armature with the last data committed.
 
     Yields once per step: True as soon as something differs, False otherwise.
     Between steps Blender may change anything, so nothing but the datablock is
     kept from one to the next. `live`: the live channel carries its transform.
+    `posed`: the bones whose pose counts as an edit.
     """
     if isinstance(datablock, bpy.types.Armature):
         yield from _rest_edits(datablock, last)
     else:
-        yield from _object_edits(datablock, last, live)
+        yield from _object_edits(datablock, last, live, posed)
 
 
 def _differs(current, last, path, animated, ignore=frozenset()) -> bool:
@@ -112,7 +112,7 @@ def _inputs_differ(current, last, path, animated) -> bool:
         for a, b in zip(current, last))
 
 
-def _object_edits(obj, last, live):
+def _object_edits(obj, last, live, posed):
     animated = animated_paths(obj)
 
     current = dump_settings(obj)
@@ -123,8 +123,10 @@ def _object_edits(obj, last, live):
 
     # matrix_local is worked out from the parent and the constraints.
     ignore = {"matrix_local"}
-    if live or has_action(obj) or has_driver(obj) or animated:
+    if live or moves(animated):
         ignore.add("matrix_basis")
+        yield moved_by_hand(current["transforms"], last.get("transforms", {}),
+                            animated)
     yield _differs(current["transforms"], last.get("transforms", {}), "",
                    frozenset(), ignore)
 
@@ -135,7 +137,7 @@ def _object_edits(obj, last, live):
 
     yield from _animation_edits(obj, last.get("animation_data") or {})
     yield from _pose_edits(obj, (last.get("pose") or {}).get("bones", {}),
-                           animated)
+                           animated, posed)
     yield from _weight_edits(obj, last.get("vertex_groups"))
     yield from _shape_key_edits(obj, last.get("shape_keys"))
 
@@ -159,7 +161,7 @@ def _animation_edits(datablock, last):
                        frozenset(), DRIVER_IGNORE)
 
 
-def _pose_edits(obj, last, animated):
+def _pose_edits(obj, last, animated, posed):
     yield len(last) != (len(obj.pose.bones) if obj.pose else 0)
     for name, dumped in last.items():
         bone = obj.pose.bones.get(name) if obj.pose else None
@@ -175,7 +177,8 @@ def _pose_edits(obj, last, animated):
         props = current["custom_properties"]
         yield (
             _differs(current, dumped, f"{path}.", animated,
-                     CHANNELS | {"constraints", "custom_properties"})
+                     {"constraints", "custom_properties"}
+                     | (frozenset() if name in posed else CHANNELS))
             or _stack_differs(bone.constraints, current["constraints"],
                               dumped["constraints"], f"{path}.constraints",
                               animated)

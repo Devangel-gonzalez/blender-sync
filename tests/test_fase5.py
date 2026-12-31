@@ -2032,10 +2032,10 @@ def told_edits(bpy, BlObject, BlArmature):
           "ni la malla que deforma, aunque cambie una shape key con driver")
     check(not edited(rig, lambda: ctl.__setitem__("keyed", 0.9)),
           "ni una propiedad que escribe la animacion")
-    check(not edited(rig, put(rig, "location", (3, 0, 0))),
-          "ni mover un objeto animado")
-    check(not edited(skin, put(skin, "location", (3, 0, 0)), live=True),
-          "ni mover un objeto que ya va por el canal en vivo")
+    check(edited(rig, put(rig, "location", (3, 0, 0))),
+          "mover un objeto si, aunque su Action anime otra cosa")
+    check(edited(skin, put(skin, "location", (3, 0, 0)), live=True),
+          "tambien si ya va por el canal en vivo (AC-F5C-36)")
     check(edited(skin, put(skin, "location", (4, 0, 0))),
           "mover otro objeto sin animacion si lo es")
 
@@ -2112,7 +2112,9 @@ def selected_edits(bpy, BlObject):
     bpy.context.scene.collection.objects.link(box)
     scene = bpy.context.scene
     scene.uuid = "not-in-the-session"
-    datablocks = (rig.animation_data.action, rig.data, rig, mesh, skin, box)
+    box.keyframe_insert("location", frame=scene.frame_current)
+    datablocks = (rig.animation_data.action, box.animation_data.action,
+                  rig.data, rig, mesh, skin, box)
     repository, nodes = host_repository(datablocks)
     data = {node.uuid: node for node in nodes}
     sent = []
@@ -2200,8 +2202,11 @@ def selected_edits(bpy, BlObject):
               "un modificador de otro objeto se envia")
 
         select(box)
-        check(after(lambda: setattr(box, "location", (2, 0, 0))) == [],
-              "mover el objeto seleccionado no se envia")
+        # The first report of an Action sends its object, as before.
+        after(lambda: None, box)
+        names = after(lambda: setattr(box, "location", (2, 0, 0)))
+        check(names == [], "mover el objeto seleccionado, si esta animado, "
+                           f"no se envia: {names}")
         names = after(lambda: setattr(box, "display_type", 'WIRE'))
         moved = data[box.uuid].data["transforms"]["matrix_basis"][0][3]
         check(names == ["box"] and moved == 0
@@ -2219,6 +2224,7 @@ def selected_edits(bpy, BlObject):
               and data[box.uuid].data["transforms"]["matrix_basis"][0][3] == 0,
               "deseleccionar antes de que se envie no lo pierde")
         select(box)
+        box.animation_data_clear()
 
         def apply_transform():
             mesh.transform(box.matrix_basis)

@@ -20,6 +20,7 @@ from contextlib import contextmanager
 
 import bpy
 import mathutils
+from bpy.utils import escape_identifier
 from deepdiff import Delta
 from replication.exception import ContextError
 from replication.protocol import ReplicatedDatablock
@@ -53,9 +54,33 @@ CHANNELS = frozenset((
     "rotation_euler"))
 PARENTING = ("parent_uid", "parent_type", "parent_bone", "parent_vertices")
 
-# uuids of the objects whose pose is not to be committed -> whether their
-# transform is not either.
+# uuids of the objects whose pose is not to be committed -> what keeping_pose
+# was told.
 _held = {}
+
+
+def moves(animated) -> bool:
+    """Whether some of these animated paths is of the transform of an object."""
+    return not CHANNELS.isdisjoint(animated)
+
+
+def moved_by_hand(current, last, animated) -> bool:
+    """Whether what nothing animates in the transform of an object is not as in
+    its last commit. That stays where the user leaves it: it is final."""
+    if "matrix_basis" not in last:
+        return False
+    parts = zip(("location", "rotation", "scale"), *(
+        mathutils.Matrix(data["matrix_basis"]).decompose()
+        for data in (current, last)))
+    for name, now, before in parts:
+        if any(path.startswith(name) for path in animated):
+            continue
+        if name == "rotation":
+            # Both signs are the same rotation
+            now = now if now.dot(before) >= 0 else -now
+        if any(abs(a - b) > 1e-5 for a, b in zip(now, before)):
+            return True
+    return False
 
 
 def node_sockets(modifier):
@@ -1117,10 +1142,14 @@ def dump_settings(datablock: bpy.types.Object) -> dict:
 
 
 @contextmanager
-def keeping_pose(uuid: str, transform: bool):
+def keeping_pose(uuid: str, transform: bool, posed=(),
+                 animated=None):
     """Leave the pose of an object, and its `transform` too, out of what is
-    committed: without a keyframe they are not final (SRS 5.4 and 5.12)."""
-    _held[uuid] = transform
+    committed: without a keyframe they are not final (SRS 5.4 and 5.12).
+
+    Except for what is not in `animated`, of the object and of its bones
+    `posed`: that is final."""
+    _held[uuid] = transform, posed, animated
     try:
         yield
     finally:
@@ -1130,15 +1159,18 @@ def keeping_pose(uuid: str, transform: bool):
 def without_held(last: dict, current: dict) -> dict:
     """The data to commit: with the pose and transform of the last commit, if
     the object is in keeping_pose."""
-    transform = _held.get(current.get("uuid"))
-    if transform is None or not last:
+    held = _held.get(current.get("uuid"))
+    if held is None or not last:
         return current
+    transform, posed, animated = held
     current = dict(current)
 
     # A new parent and the transform under it are one edit.
+    kept = last.get("transforms", {})
     if transform and all(
-            current.get(key) == last.get(key) for key in PARENTING):
-        kept = last.get("transforms", {})
+            current.get(key) == last.get(key) for key in PARENTING) and not (
+                animated is not None
+                and moved_by_hand(current["transforms"], kept, animated)):
         current["transforms"] = dict(
             current["transforms"],
             **{key: kept[key] for key in ("matrix_basis", "matrix_local")
@@ -1150,8 +1182,10 @@ def without_held(last: dict, current: dict) -> dict:
         for name, bone in current["pose"]["bones"].items():
             before = known.get(name)
             if before and before["rotation_mode"] == bone["rotation_mode"]:
-                bone = dict(bone, **{key: before[key]
-                                     for key in CHANNELS & before.keys()})
+                owner = f'pose.bones["{escape_identifier(name)}"]'
+                bone = dict(bone, **{
+                    key: before[key] for key in CHANNELS & before.keys()
+                    if name not in posed or f"{owner}.{key}" in animated})
             bones[name] = bone
         current["pose"] = {"bones": bones}
     return current
