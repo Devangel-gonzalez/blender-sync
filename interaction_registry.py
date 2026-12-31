@@ -17,28 +17,22 @@
 
 """D-55 · InteractionRegistry (R1).
 
-Declarative registry of live interaction kinds. R1 declares exactly two
-kinds: ``pose`` (active, wrapping the existing HostPoseStreamer /
-ClientPoseApplier) and ``object_transform`` (active from fase 1c, D-57,
-wrapping HostObjectStreamer / ClientObjectApplier).
+The live types, and the only list of them there is: the engine, the handlers
+and client_undo go through it and name none (D-64). A new type is its file in
+``live/`` plus its entry here, or a call to :func:`register`.
 
-This module is intentionally bpy-free and does not import live_sync at
-module load (live_sync imports this module). Adapter classes are referenced
-by name and resolved lazily via :func:`resolve_adapters`.
+This module is bpy-free and does not import ``live`` at module load: the
+adapters are imported when :func:`resolve_adapters_for` is asked for them.
 
 The engine consults :func:`accepts` to decide whether an incoming live
 message may reach the applier. Legacy pose messages carry no ``kind`` field
 and are treated as ``pose`` so the wire format stays unchanged (VP-17).
 """
 
-CHANNEL = "live_sync"
+from importlib import import_module
 
-# Adapter class names live in live_sync.py; resolved lazily to avoid a
-# circular import and to keep this module importable without bpy.
-POSE_HOST_ADAPTER = "HostPoseStreamer"
-POSE_CLIENT_ADAPTER = "ClientPoseApplier"
-OBJECT_HOST_ADAPTER = "HostObjectStreamer"
-OBJECT_CLIENT_ADAPTER = "ClientObjectApplier"
+CHANNEL = "live_sync"
+ACTIONS = ("start", "update", "end")
 
 INTERACTIONS = {
     "pose": {
@@ -46,20 +40,41 @@ INTERACTIONS = {
         "channel": CHANNEL,
         "entity_key": ("armature_uuid", "bone_name"),
         "status": "active",
-        "host_adapter": POSE_HOST_ADAPTER,
-        "client_adapter": POSE_CLIENT_ADAPTER,
-        "actions": ("start", "update", "end"),
+        "module": ".live.pose",
+        "host_adapter": "HostPoseStreamer",
+        "client_adapter": "ClientPoseApplier",
+        "actions": ACTIONS,
     },
     "object_transform": {
         "kind": "object_transform",
         "channel": CHANNEL,
         "entity_key": ("object_uuid",),
         "status": "active",
-        "host_adapter": OBJECT_HOST_ADAPTER,
-        "client_adapter": OBJECT_CLIENT_ADAPTER,
-        "actions": ("start", "update", "end"),
+        "module": ".live.object_transform",
+        "host_adapter": "HostObjectStreamer",
+        "client_adapter": "ClientObjectApplier",
+        "actions": ACTIONS,
     },
 }
+
+
+def register(kind, module, host_adapter, client_adapter, entity_key,
+             actions=ACTIONS):
+    """Declare a live type. The engines made from now on have it."""
+    INTERACTIONS[kind] = {
+        "kind": kind,
+        "channel": CHANNEL,
+        "entity_key": tuple(entity_key),
+        "status": "active",
+        "module": module,
+        "host_adapter": host_adapter,
+        "client_adapter": client_adapter,
+        "actions": tuple(actions),
+    }
+
+
+def unregister(kind):
+    del INTERACTIONS[kind]
 
 
 def r1_live_kinds():
@@ -68,7 +83,7 @@ def r1_live_kinds():
 
 
 def active_kinds():
-    """Kinds whose adapter is active in this phase. 1c: pose + object_transform."""
+    """Kinds whose adapter is active in this phase."""
     return {k for k, v in INTERACTIONS.items() if v["status"] == "active"}
 
 
@@ -115,26 +130,14 @@ def accepts(message):
     return action in entry["actions"]
 
 
-def resolve_adapters(live_sync_module):
-    """Return (host_adapter_cls, client_adapter_cls) for pose.
-
-    Called by tests / engine wiring with the already-imported live_sync
-    module. Raises AttributeError if the existing classes were renamed,
-    which would break the parity contract (AC-F1B-20).
-    """
-    entry = INTERACTIONS["pose"]
-    host = getattr(live_sync_module, entry["host_adapter"])
-    client = getattr(live_sync_module, entry["client_adapter"])
-    return host, client
+def entity_key(kind, message):
+    """What tells apart, among the messages of this kind, those of one thing."""
+    return tuple(message.get(field) for field in INTERACTIONS[kind]["entity_key"])
 
 
-def resolve_adapters_for(kind, live_sync_module):
-    """Return (host_adapter_cls, client_adapter_cls) for any declared kind.
-
-    D-57: the object end resolves HostObjectStreamer / ClientObjectApplier the
-    same lazy way pose does. Raises AttributeError if a class was renamed.
-    """
+def resolve_adapters_for(kind):
+    """Return (host_adapter_cls, client_adapter_cls) for any declared kind."""
     entry = INTERACTIONS[kind]
-    host = getattr(live_sync_module, entry["host_adapter"])
-    client = getattr(live_sync_module, entry["client_adapter"])
-    return host, client
+    module = import_module(entry["module"], __package__)
+    return (getattr(module, entry["host_adapter"]),
+            getattr(module, entry["client_adapter"]))

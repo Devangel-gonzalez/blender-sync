@@ -51,6 +51,7 @@ are kept, and an undo in the Client does not read a rig whole.
 Look for the final `RESULT: PASS` line.
 """
 
+import importlib
 import itertools
 import pickle
 import shutil
@@ -81,6 +82,11 @@ def check(condition, label):
 
 def section(title):
     print(f"\n=== {title} ===")
+
+
+def live(name):
+    """A module of the live types, inside the staged package."""
+    return importlib.import_module(f"{PACKAGE_NAME}.live.{name}")
 
 
 def bootstrap():
@@ -2273,7 +2279,7 @@ def package(bpy):
           "ni documentos, ni parches, ni tests, ni herramientas")
     folders = {path.name for path in ADDON_SRC.iterdir()
                if path.is_dir() and not path.name.startswith(".")}
-    needed = {"bl_types", "icons", "wheels"}
+    needed = {"bl_types", "icons", "live", "wheels"}
     check({folder for folder in folders if f"{folder}/" not in excluded}
           <= needed, "solo las carpetas que el add-on usa")
 
@@ -2671,7 +2677,7 @@ def undo_in_client(bpy):
     from replication.constants import STATE_ACTIVE, STATE_INITIAL
     section("P5b-07: Ctrl+Z en el Cliente")
     purge(bpy)
-    session, applier = handlers.session, live_sync.engine.object_applier
+    session, applier = handlers.session, live_sync.engine.clients["object_transform"]
     push = bpy.ops.ed.undo_push
 
     def keys(name="llega"):
@@ -2955,8 +2961,8 @@ def keyframes_redrawn(bpy):
         window_manager=SimpleNamespace(windows=[window])))
     engine = live_sync.LiveSyncEngine()
     engine.receiver = SimpleNamespace(inbox=queue.Queue())
-    with mock.patch.object(live_sync, "bpy", fake), \
-            mock.patch.object(engine.object_applier, "apply"):
+    with mock.patch.object(live("overlay"), "bpy", fake), \
+            mock.patch.object(engine.clients["object_transform"], "apply"):
         engine._drain_inbox()
         check(not any(area.tag_redraw.called for area in areas),
               "sin datos no se redibuja nada")
@@ -3116,7 +3122,7 @@ def poses_at_once(bpy):
     with mock.patch.object(engine, "_sync_transport", lambda: True), \
             mock.patch.object(engine, "_runtime_settings", lambda:
                               SimpleNamespace(pose_live_sync=True)), \
-            mock.patch.object(engine.object_applier, "apply", applied.append), \
+            mock.patch.object(engine.clients["object_transform"], "apply", applied.append), \
             mock.patch.object(live_sync.time, "monotonic", lambda: clock[0]), \
             mock.patch.object(live_sync, "engine", engine), \
             mock.patch.object(live_sync, "is_host", lambda: False), \
@@ -3187,11 +3193,11 @@ def temporary_curves_kept(bpy):
 
     bone.rotation_mode = "XYZ"
     for obj in (posed, still, moving):
-        applier = (live_sync.ClientPoseApplier() if obj == posed
-                   else live_sync.ClientObjectApplier())
-        applier._armature_cache[obj.uuid] = obj
-        with mock.patch.object(live_sync, "_new_fcurve",
-                               wraps=live_sync._new_fcurve) as made:
+        applier = (live("pose").ClientPoseApplier() if obj == posed
+                   else live("object_transform").ClientObjectApplier())
+        applier._owners[obj.uuid] = obj
+        with mock.patch.object(live("overlay"), "_new_fcurve",
+                               wraps=live("overlay")._new_fcurve) as made:
             applier.apply(message(obj, "start", 3))
             applier.apply(message(obj, "update", 3))
             count = made.call_count
@@ -3219,8 +3225,8 @@ def temporary_curves_kept(bpy):
               and set(bpy.data.actions) == actions,
               f"{obj.name}: al deseleccionar no queda nada")
 
-    applier = live_sync.ClientObjectApplier()
-    applier._armature_cache["quieto"] = still
+    applier = live("object_transform").ClientObjectApplier()
+    applier._owners["quieto"] = still
     applier.apply(message(still, "start", 3))
     applier.apply(message(still, "update", 3))
     other = bpy.data.actions.new("otra")
@@ -3313,9 +3319,9 @@ def quick_undo(bpy):
             node.data = known
             posed.show_name = False
 
-            applier = live_sync.engine.applier
-            applier._edits[posed.uuid, "hueso"] = edit = live_sync._BoneEdit(
-                posed, "hueso", 1)
+            applier = live_sync.engine.clients["pose"]
+            applier._edits[posed.uuid, "hueso"] = edit = live("overlay").Overlay(
+                (posed.uuid, "hueso"), posed, "hueso", 1)
             bone.location.x = 3
             box.location.x = 4
             did(box, "TRANSFORM_OT_translate")

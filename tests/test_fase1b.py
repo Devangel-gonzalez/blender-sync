@@ -30,6 +30,7 @@ and InteractionRegistry checks.
 Look for the final `RESULT: PASS` / `RESULT: FAIL` line.
 """
 
+import importlib
 import shutil
 import sys
 import tempfile
@@ -55,6 +56,11 @@ def check(condition, label):
 
 def section(title):
     print(f"\n=== {title} ===")
+
+
+def live(name):
+    """A module of the live types, inside the staged package."""
+    return importlib.import_module(f"{PACKAGE_NAME}.live.{name}")
 
 
 def bootstrap():
@@ -782,12 +788,8 @@ def test_interaction_registry_static():
     check(reg.accepts(dict(legacy, action="explode")) is False, "acción no declarada se ignora")
     check(reg.accepts(None) is False and reg.accepts("x") is False, "non-dict se ignora de forma segura")
 
-    class _FakeLiveSync:
-        HostPoseStreamer = object()
-        ClientPoseApplier = object()
-
-    host, client = reg.resolve_adapters(_FakeLiveSync)
-    check(host is _FakeLiveSync.HostPoseStreamer and client is _FakeLiveSync.ClientPoseApplier, "AC-F1B-20: resolve_adapters devuelve las clases existentes (sin duplicar máquina de estados)")
+    host, client = reg.resolve_adapters_for("pose")
+    check(host is live("pose").HostPoseStreamer and client is live("pose").ClientPoseApplier, "AC-F1B-20: resolve_adapters devuelve las clases existentes (sin duplicar máquina de estados)")
 
 
 def test_interaction_registry_blender():
@@ -806,18 +808,18 @@ def test_interaction_registry_blender():
     engine = live_sync.LiveSyncEngine()
     applied = []
 
-    class _RecordingApplier:
+    class _RecordingApplier(live("adapter").ClientAdapter):
         def apply(self, message):
             applied.append(message)
 
-    engine.applier = _RecordingApplier()
+    engine.clients["pose"] = _RecordingApplier()
     applied_obj = []
 
-    class _RecordingObjectApplier:
+    class _RecordingObjectApplier(live("adapter").ClientAdapter):
         def apply(self, message):
             applied_obj.append(message)
 
-    engine.object_applier = _RecordingObjectApplier()
+    engine.clients["object_transform"] = _RecordingObjectApplier()
     inbox = queue.Queue()
     engine.receiver = types.SimpleNamespace(inbox=inbox)
 
@@ -832,7 +834,7 @@ def test_interaction_registry_blender():
     engine._drain_inbox()
     check(len(applied) == 2 and all(m.get("kind", "pose") == "pose" for m in applied), "AC-F1B-23: engine aplica pose (legacy + explícita) a su applier; ignora unknown/canal incorrecto")
     check(len(applied_obj) == 1 and applied_obj[0].get("kind") == "object_transform", "AC-F1B-23/D-57: object_transform se enruta a object_applier (re-gating autorizado), no al de pose")
-    check(engine.applier is not None and inbox.empty(), "el drenado no rompe el receptor ni deja mensajes prohibidos pendientes")
+    check(engine.clients["pose"] is not None and inbox.empty(), "el drenado no rompe el receptor ni deja mensajes prohibidos pendientes")
 
     # Coalescing for pose is unchanged: newest update per bone wins.
     applied.clear()
@@ -933,7 +935,7 @@ def _vp17_capture(bpy, live_sync):
             sent.append(dict(message))
 
     broadcaster = _FakeBroadcaster()
-    streamer = live_sync.HostPoseStreamer()
+    streamer = live("pose").HostPoseStreamer()
 
     # Session A
     streamer._begin(broadcaster)

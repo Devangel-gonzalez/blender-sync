@@ -123,8 +123,7 @@ def note_live():
     """The temporary keyframes are about to go. What moves then was not posed
     here, unless it was not where they said."""
     _live.clear()
-    for applier in (live_sync.engine.applier, live_sync.engine.object_applier):
-        _live.update(applier.untouched())
+    _live.update(live_sync.untouched())
 
 
 def undo():

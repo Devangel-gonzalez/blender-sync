@@ -368,7 +368,7 @@ class SessionJoinOperator(bpy.types.Operator):
         global deleyables
 
         settings = utils.get_preferences()
-        users = bpy.data.window_managers['WinMan'].online_users
+        users = bpy.context.window_manager.online_users
         active_server = get_active_server_preset(context)
         server_pass = active_server.server_password if active_server.use_server_password else ''
 
@@ -434,7 +434,7 @@ class SessionHostOperator(bpy.types.Operator):
         global deleyables
 
         settings = utils.get_preferences()
-        users = bpy.data.window_managers['WinMan'].online_users
+        users = bpy.context.window_manager.online_users
         server_pass = settings.host_server_password if settings.host_use_server_password else ''
 
         users.clear()

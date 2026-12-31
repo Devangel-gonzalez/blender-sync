@@ -57,6 +57,7 @@ the drivers write.
 Look for the final `RESULT: PASS` line.
 """
 
+import importlib
 import os
 import pickle
 import random
@@ -89,6 +90,11 @@ def check(condition, label):
 
 def section(title):
     print(f"\n=== {title} ===")
+
+
+def live(name):
+    """A module of the live types, inside the staged package."""
+    return importlib.import_module(f"{PACKAGE_NAME}.live.{name}")
 
 
 def bootstrap():
@@ -1782,11 +1788,11 @@ def finished_transform(live_sync):
             windows=[SimpleNamespace(
                 modal_operators=[operator(name) for name in running])
                 for running in windows])
-        live_sync.bpy = SimpleNamespace(
+        live("transform").bpy = SimpleNamespace(
             context=SimpleNamespace(window_manager=manager))
         return live_sync.interactive_transform_active() is not None
 
-    real = live_sync.bpy
+    real = live("transform").bpy
     try:
         check(not active(["TRANSFORM_OT_translate"], []),
               "soltar el hueso basta para volver a enviar")
@@ -1797,7 +1803,7 @@ def finished_transform(live_sync):
         check(not active([], ["SCREEN_OT_animation_step"]),
               "otro operador en curso no detiene el envio")
     finally:
-        live_sync.bpy = real
+        live("transform").bpy = real
 
 
 def overlay_keys(bpy, BlAction, BlObject, live_sync):
@@ -1863,24 +1869,24 @@ def overlay_keys(bpy, BlAction, BlObject, live_sync):
                 bl_reload_parent=False,
                 bl_reload_child=isinstance(instance, bpy.types.Material))
 
-        real = (timers.session, timers.porcelain, live_sync.engine.applier)
+        real = (timers.session, timers.porcelain, live_sync.engine.clients["pose"])
         timers.session = SimpleNamespace(
             state=STATE_ACTIVE, repository=SimpleNamespace(
                 graph=graph, rdp=SimpleNamespace(
                     get_implementation=implementation)))
         timers.porcelain = SimpleNamespace(apply=apply)
-        live_sync.engine.applier = applier
+        live_sync.engine.clients["pose"] = applier
         try:
             timers.ApplyTimer().execute()
         finally:
-            timers.session, timers.porcelain, live_sync.engine.applier = real
+            timers.session, timers.porcelain, live_sync.engine.clients["pose"] = real
 
     def dumped(implementation, datablock, kind):
         return {**travel(implementation.dump(datablock)), "type_id": kind}
 
     rig, action, other = setup()
     before = keys(action)
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
     send(applier, "start")
     send(applier, "update")
     check((30.0, 4.0) in keys(action)[path, 0], "el temporal esta puesto")
@@ -1892,7 +1898,7 @@ def overlay_keys(bpy, BlAction, BlObject, live_sync):
 
     rig, action, other = setup()
     material = bpy.data.materials.new("mat")
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
     send(applier, "start")
     send(applier, "update")
     receive([("mat", material, {"type_id": "Material"}, ["uuid-other-action"]),
@@ -1909,7 +1915,7 @@ def overlay_keys(bpy, BlAction, BlObject, live_sync):
         data = dumped(BlAction, action, "Action")
         pose = dumped(BlObject, rig, "Object")
         curve.keyframe_points.remove(curve.keyframe_points[-1])
-        applier = live_sync.ClientPoseApplier()
+        applier = live("pose").ClientPoseApplier()
         send(applier, "start")
         send(applier, "update")
         nodes = [("uuid-rig", rig, pose, ["uuid-rig-action"]),
@@ -1920,7 +1926,7 @@ def overlay_keys(bpy, BlAction, BlObject, live_sync):
               f"si llega {name}, queda el keyframe del Host")
 
     rig, action, other = setup()
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
     send(applier, "start")
     send(applier, "update")
     rig.animation_data.action = other
@@ -1934,7 +1940,7 @@ def overlay_keys(bpy, BlAction, BlObject, live_sync):
 
     rig, action, other = setup()
     rig.animation_data.action = None
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
     send(applier, "start")
     send(applier, "update")
     rig.animation_data.action = action
@@ -2129,11 +2135,11 @@ def selected_edits(bpy, BlObject):
     bpy.app.handlers.depsgraph_update_post.append(handlers.on_scene_update)
 
     def select(*objects, pose=False):
-        engine.streamer.state = (
+        engine.hosts["pose"].state = (
             live_sync.INTERACTING if pose else live_sync.IDLE)
-        engine.object_streamer._objects = {
-            obj.uuid: {} for obj in objects}
-        engine.object_streamer.state = (
+        engine.hosts["object_transform"]._items = {
+            (obj.uuid,): {} for obj in objects}
+        engine.hosts["object_transform"].state = (
             live_sync.INTERACTING if objects else live_sync.IDLE)
 
     def rest():
@@ -2292,8 +2298,8 @@ def selected_edits(bpy, BlObject):
          porcelain.push, porcelain.purge_orphan_nodes,
          live_sync.interactive_transform_active,
          handlers.DEFERRED_STEP_TIME) = real
-        engine.object_streamer.reset()
-        engine.streamer.reset()
+        engine.hosts["object_transform"].reset()
+        engine.hosts["pose"].reset()
         handlers.forget_reported()
         handlers._stream_action_cache.clear()
         handlers._evaluated_frames.clear()

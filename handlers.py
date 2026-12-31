@@ -784,8 +784,7 @@ def keep_received(*_):
         client_undo.note_operators(finished_operators())
         client_undo.note_live()
         # The temporary keyframes come back with the next live update
-        live_sync.engine.applier.cleanup()
-        live_sync.engine.object_applier.cleanup()
+        live_sync.cleanup()
         for _ in range(2):
             bpy.ops.ed.undo_push(message="Multiuser")
 

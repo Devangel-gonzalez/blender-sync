@@ -279,7 +279,7 @@ class DynamicRightSelectTimer(Timer):
             if self._user:
                 current_selection = set(utils.get_selected_objects(
                     bpy.context.scene,
-                    bpy.data.window_managers['WinMan'].windows[0].view_layer
+                    bpy.context.window_manager.windows[0].view_layer
                 ))
                 if current_selection != self._last_selection:
                     self._last_selection = current_selection
@@ -445,31 +445,3 @@ class SessionUserSync(Timer):
                             f"{user}_name", UserNameWidget(user))
                         presence_viewer.add_widget(
                             f"{user}_mode", UserModeWidget(user))
-
-class ContinuousActionPushTimer(Timer):
-    """Force commit+push of owned Actions periodically.
-    Helps with keyframe / animation sync issues.
-    """
-    def __init__(self, timeout=0.4):  # 0.4s = bastante continuo
-        super().__init__(timeout)
-        self._last_hashes = {}
-
-    def execute(self):
-        if not session or session.state != STATE_ACTIVE:
-            return
-
-        username = session.repository.username
-
-        for node in list(session.repository.graph.values()):
-            # Solo Actions que tú posees
-            if node.data.get('type_id') != 'Action':
-                continue
-            if node.owner != username:
-                continue
-
-            try:
-                # Force commit + push (igual que el botón "Force server update")
-                porcelain.commit(session.repository, node.uuid)
-                porcelain.push(session.repository, 'origin', node.uuid, force=True)
-            except Exception as e:
-                logging.debug(f"ContinuousActionPush failed for {node.uuid}: {e}")

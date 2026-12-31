@@ -30,6 +30,7 @@ Covers ORDEN-FASE-1C v1.0 criteria AC-F1C-01..09 (scripted part):
 Look for the final `RESULT: PASS` / `RESULT: FAIL` line.
 """
 
+import importlib
 import shutil
 import sys
 import tempfile
@@ -55,6 +56,11 @@ def check(condition, label):
 
 def section(title):
     print(f"\n=== {title} ===")
+
+
+def live(name):
+    """A module of the live types, inside the staged package."""
+    return importlib.import_module(f"{PACKAGE_NAME}.live.{name}")
 
 
 def bootstrap():
@@ -153,8 +159,8 @@ def test_registry_static(live_sync):
           and ot["client_adapter"] == "ClientObjectApplier"
           and ot["entity_key"] == ("object_uuid",),
           "AC-F1C-01: descriptor object_transform apunta a las clases y entity_key object_uuid")
-    live = {e["kind"]: e for e in schema.LIVE_INTERACTION_ENTRIES}
-    check(live["object_transform"]["status"] == "active",
+    declared = {e["kind"]: e for e in schema.LIVE_INTERACTION_ENTRIES}
+    check(declared["object_transform"]["status"] == "active",
           "AC-F1C-01: schema LIVE_INTERACTION_ENTRIES object_transform active")
 
     legacy = {"channel": "live_sync", "action": "update",
@@ -169,8 +175,8 @@ def test_registry_static(live_sync):
           "AC-F1C-08: canal incorrecto se ignora")
     check(reg.accepts(obj_msg("explode", "o")) is False,
           "AC-F1C-08: acción no declarada se ignora")
-    h, c = reg.resolve_adapters_for("object_transform", live_sync)
-    check(h is live_sync.HostObjectStreamer and c is live_sync.ClientObjectApplier,
+    h, c = reg.resolve_adapters_for("object_transform")
+    check(h is live("object_transform").HostObjectStreamer and c is live("object_transform").ClientObjectApplier,
           "AC-F1C-01: resolve_adapters_for devuelve las clases existentes")
 
 
@@ -181,7 +187,7 @@ def test_host_streamer(bpy, live_sync):
     section("AC-F1C-02: HostObjectStreamer start/update/end + multi-objeto")
     obj = build_object(bpy, "uuid-host")
     bc = _FakeBroadcaster()
-    st = live_sync.HostObjectStreamer()
+    st = live("object_transform").HostObjectStreamer()
     st._active_objects = lambda: [obj]
     st._active_transform = lambda: object()  # simula operador modal activo
     st.tick(bc)
@@ -232,17 +238,17 @@ def test_host_streamer(bpy, live_sync):
 def test_vp19_suppression(bpy, live_sync):
     section("AC-F1C-03/VP-19: is_streaming cubre el drag de objeto")
     eng = live_sync.engine
-    eng.streamer.reset()
-    eng.object_streamer.reset()
+    eng.hosts["pose"].reset()
+    eng.hosts["object_transform"].reset()
     check(live_sync.is_streaming() is False, "VP-19: sin stream -> is_streaming False")
-    eng.object_streamer.state = live_sync.INTERACTING
+    eng.hosts["object_transform"].state = live_sync.INTERACTING
     check(live_sync.is_streaming() is True,
           "VP-19: drag de objeto -> is_streaming True (handlers suprime porcelain)")
-    eng.object_streamer.reset()
-    eng.streamer.state = live_sync.INTERACTING
+    eng.hosts["object_transform"].reset()
+    eng.hosts["pose"].state = live_sync.INTERACTING
     check(live_sync.is_streaming() is True,
           "VP-19: drag de pose sigue reportando streaming (sin regresión)")
-    eng.streamer.reset()
+    eng.hosts["pose"].reset()
     check(live_sync.is_streaming() is False, "VP-19: reset -> False")
 
 
@@ -254,7 +260,7 @@ def test_client_with_action(bpy, live_sync):
     obj = build_object(bpy, "uuid-with")
     original = obj.animation_data.action
     bpy.context.scene.frame_current = 1
-    ap = live_sync.ClientObjectApplier()
+    ap = live("object_transform").ClientObjectApplier()
     ap.apply(obj_msg("start", "uuid-with"))
     ap.apply(obj_msg("update", "uuid-with"))
     check(not temp_obj_actions(bpy), "AC-F1C-06: sin Action temporal cuando hay Action utilizable")
@@ -275,7 +281,7 @@ def test_client_with_action(bpy, live_sync):
 def test_client_confirm_cleans(bpy, live_sync):
     section("AC-F1C-04: confirmar sin key real limpia el overlay (permanencia solo por porcelain)")
     obj = build_object(bpy, "uuid-confirm")
-    ap = live_sync.ClientObjectApplier()
+    ap = live("object_transform").ClientObjectApplier()
     ap.apply(obj_msg("start", "uuid-confirm"))
     ap.apply(obj_msg("update", "uuid-confirm"))
     ap.apply(obj_msg("end", "uuid-confirm", is_cancelled=False))
@@ -292,7 +298,7 @@ def test_client_confirm_cleans(bpy, live_sync):
 def test_client_temp_action(bpy, live_sync):
     section("AC-F1C-06: sin Action -> Action temporal de objeto + limpieza")
     obj = build_object(bpy, "uuid-noaction", with_action=False)
-    ap = live_sync.ClientObjectApplier()
+    ap = live("object_transform").ClientObjectApplier()
     ap.apply(obj_msg("start", "uuid-noaction"))
     ap.apply(obj_msg("update", "uuid-noaction"))
     temps = temp_obj_actions(bpy)
@@ -314,7 +320,7 @@ def test_client_ki09_no_slot(bpy, live_sync):
     obj = build_object(bpy, "uuid-ki09", with_action=True, assign_slot=False)
     original = obj.animation_data.action
     check(obj.animation_data.action_slot is None, "precond: action_slot None")
-    ap = live_sync.ClientObjectApplier()
+    ap = live("object_transform").ClientObjectApplier()
     ap.apply(obj_msg("start", "uuid-ki09"))
     ap.apply(obj_msg("update", "uuid-ki09"))
     check(len(temp_obj_actions(bpy)) == 1,
@@ -345,7 +351,7 @@ def test_client_multi_object(bpy, live_sync):
     a2 = bpy.data.actions.new("TestAction2")
     obj2.animation_data.action = a2
     obj2.animation_data.action_slot = a2.slots.new("OBJECT", obj2.name)
-    ap = live_sync.ClientObjectApplier()
+    ap = live("object_transform").ClientObjectApplier()
     for u in ("uuid-m1", "uuid-m2"):
         ap.apply(obj_msg("start", u))
         ap.apply(obj_msg("update", u))
@@ -362,7 +368,7 @@ def test_client_multi_object(bpy, live_sync):
 def test_invalidate(bpy, live_sync):
     section("AC-F1C-05: invalidate_overlays descarta sin restaurar (handoff durable)")
     obj = build_object(bpy, "uuid-inv", with_action=False)
-    ap = live_sync.ClientObjectApplier()
+    ap = live("object_transform").ClientObjectApplier()
     ap.apply(obj_msg("start", "uuid-inv"))
     ap.apply(obj_msg("update", "uuid-inv"))
     check(len(temp_obj_actions(bpy)) == 1, "precond: temporal presente")
@@ -379,7 +385,7 @@ def test_invalidate(bpy, live_sync):
 def test_pose_legacy_untouched(bpy, live_sync):
     section("AC-F1C-08: el applier de objeto no toca pose; mensajes sin object_uuid se ignoran")
     obj = build_object(bpy, "uuid-leg")
-    ap = live_sync.ClientObjectApplier()
+    ap = live("object_transform").ClientObjectApplier()
     ap.apply({"channel": "live_sync", "action": "update",
               "armature_uuid": "a", "bone_name": "b"})  # legacy pose, sin object_uuid
     check(not ap._edits and ap.state == live_sync.IDLE,
@@ -393,7 +399,7 @@ def test_pose_legacy_untouched(bpy, live_sync):
 def test_no_publication(bpy, live_sync, multi_user):
     section("AC-F1C-05: el Action temporal de objeto nunca se publica")
     obj = build_object(bpy, "uuid-pub", with_action=False)
-    ap = live_sync.ClientObjectApplier()
+    ap = live("object_transform").ClientObjectApplier()
     ap.apply(obj_msg("start", "uuid-pub"))
     ap.apply(obj_msg("update", "uuid-pub"))
     temps = temp_obj_actions(bpy)

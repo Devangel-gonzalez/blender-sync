@@ -29,6 +29,7 @@ Run from the addon directory:
 Look for the final `RESULT: PASS` / `RESULT: FAIL` line.
 """
 
+import importlib
 import shutil
 import socket
 import sys
@@ -56,6 +57,11 @@ def check(condition, label):
 
 def section(title):
     print(f"\n=== {title} ===")
+
+
+def live(name):
+    """A module of the live types, inside the staged package."""
+    return importlib.import_module(f"{PACKAGE_NAME}.live.{name}")
 
 
 def bootstrap():
@@ -204,16 +210,16 @@ def test_wire_format(live_sync):
         "bone_name": "Bone",
         "frame": 30,
     }
-    raw = live_sync.encode_message(payload)
-    decoder = live_sync.FrameDecoder()
+    raw = live("transport").encode_message(payload)
+    decoder = live("transport").FrameDecoder()
     check(decoder.feed(raw) == [payload], "single message round-trips")
 
     # Two messages concatenated in one buffer, plus a split delivery.
-    blob = live_sync.encode_message({"a": 1}) + live_sync.encode_message({"b": 2})
-    decoder = live_sync.FrameDecoder()
+    blob = live("transport").encode_message({"a": 1}) + live("transport").encode_message({"b": 2})
+    decoder = live("transport").FrameDecoder()
     check(decoder.feed(blob) == [{"a": 1}, {"b": 2}], "batched messages decode")
 
-    decoder = live_sync.FrameDecoder()
+    decoder = live("transport").FrameDecoder()
     first = decoder.feed(blob[:3])
     check(first == [], "partial header yields nothing")
     rest = decoder.feed(blob[3:])
@@ -226,11 +232,11 @@ def test_matrix_roundtrip(mathutils, live_sync):
     original = mathutils.Matrix.Translation((1.5, -2.25, 3.0)) @ mathutils.Matrix.Rotation(
         0.7, 4, "Y"
     )
-    rows = live_sync.matrix_to_lists(original)
+    rows = live("transform").matrix_to_lists(original)
     check(isinstance(rows, list) and len(rows) == 4, "serializes to 4 rows")
     check(all(len(r) == 4 for r in rows), "each row has 4 components")
 
-    restored = live_sync.matrix_from_lists(rows)
+    restored = live("transform").matrix_from_lists(rows)
     check(
         live_sync.matrices_equal(original, restored), "matrix survives the round-trip"
     )
@@ -284,7 +290,7 @@ def test_pose_overlay(bpy, live_sync):
 
     armature = build_scene(bpy, with_action=True)
     action = armature.animation_data.action
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
 
     def keyframe_at(data_path, index, frame):
         fcurve = action_fcurves(bpy, action, armature).find(data_path, index=index)
@@ -405,7 +411,7 @@ def test_overwrite_and_restore(bpy, live_sync):
 
     armature = build_scene(bpy, with_action=True)
     action = armature.animation_data.action
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
 
     loc_x = 'pose.bones["Bone"].location'
 
@@ -469,7 +475,7 @@ def test_overwrite_and_restore(bpy, live_sync):
 def test_edge_cases(bpy, live_sync):
     section("Edge cases")
 
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
 
     # Unknown armature must be ignored, not raise.
     applier.apply({
@@ -525,7 +531,7 @@ def test_edge_cases(bpy, live_sync):
     bone = bare.pose.bones["Bone"]
     original_matrix = bone.matrix_basis.copy()
 
-    applier2 = live_sync.ClientPoseApplier()
+    applier2 = live("pose").ClientPoseApplier()
     applier2.apply({
         "channel": "live_sync", "action": "start",
         "armature_uuid": "bare-armature-uuid", "bone_name": "Bone", "frame": 30,
@@ -545,7 +551,7 @@ def test_edge_cases(bpy, live_sync):
     )
     check(
         temp_action is not None
-        and temp_action.name.startswith(live_sync.TEMP_ACTION_PREFIX)
+        and temp_action.name.startswith(live("overlay").TEMP_ACTION_PREFIX)
         and temp_fc is not None
         and any(
             abs(p.co.x - 30) < 1e-4 and abs(p.co.y - 3.0) < 1e-4
@@ -564,7 +570,7 @@ def test_edge_cases(bpy, live_sync):
         bare.animation_data.action is None
         and live_sync.matrices_equal(bone.matrix_basis, original_matrix)
         and not any(
-            a.name.startswith(live_sync.TEMP_ACTION_PREFIX)
+            a.name.startswith(live("overlay").TEMP_ACTION_PREFIX)
             for a in bpy.data.actions
         ),
         "no-Action temporary Action removed and state restored (D-60)",
@@ -574,7 +580,7 @@ def test_edge_cases(bpy, live_sync):
 def test_streamer_idle(bpy, live_sync):
     section("Host streamer")
 
-    streamer = live_sync.HostPoseStreamer()
+    streamer = live("pose").HostPoseStreamer()
     check(streamer.state == live_sync.IDLE, "streamer starts IDLE")
 
     class Recorder:
@@ -645,17 +651,22 @@ def test_toggle_draw_rules(bpy, multi_user, live_sync):
         # because that stack accumulates finished operators and would report a
         # drag that ended minutes ago as still in progress.
         sentinel = object()
-        real_predicate = live_sync.interactive_transform_active
-        live_sync.interactive_transform_active = lambda: sentinel
+        shared = live("transform")
+        real_predicate = shared.interactive_transform_active
+        check(
+            live_sync.interactive_transform_active is real_predicate,
+            "handlers and the streamers ask the same function",
+        )
+        shared.interactive_transform_active = lambda: sentinel
         try:
             check(
-                live_sync.HostPoseStreamer._active_transform() is sentinel,
+                live("pose").HostPoseStreamer._active_transform() is sentinel,
                 "streamer uses the shared transform predicate",
             )
         finally:
-            live_sync.interactive_transform_active = real_predicate
+            shared.interactive_transform_active = real_predicate
 
-        streamer = live_sync.engine.streamer
+        streamer = live_sync.engine.hosts["pose"]
         real_state = streamer.state
         real_transform = streamer.transform_active
         try:
@@ -899,7 +910,7 @@ def test_update_without_start(bpy, live_sync):
 
     armature = build_scene(bpy, with_action=True)
     action = armature.animation_data.action
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
 
     matrix = [[1, 0, 0, 4.0], [0, 1, 0, 5.0], [0, 0, 1, 6.0], [0, 0, 0, 1]]
 
@@ -941,7 +952,7 @@ def test_client_timeline_is_never_altered(bpy, live_sync):
 
     armature = build_scene(bpy, with_action=True)
     action = armature.animation_data.action
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
     scene = bpy.context.scene
 
     scene.frame_current = 5
@@ -983,7 +994,7 @@ def test_client_timeline_is_never_altered(bpy, live_sync):
     check(scene.frame_current == 5, "viewer frame_current untouched by a Host scrub")
     check(keyframe_at(41) is not None, "overlay followed the Host's scrub")
     check(
-        not hasattr(live_sync.ClientPoseApplier, "_follow_frame"),
+        not hasattr(live("pose").ClientPoseApplier, "_follow_frame"),
         "no frame-follow helper exists on the applier",
     )
 
@@ -1002,7 +1013,7 @@ def test_heartbeat_resends_unchanged_pose(bpy, live_sync):
     section("Heartbeat re-sends an unchanged pose")
 
     armature = build_scene(bpy, with_action=True)
-    streamer = live_sync.HostPoseStreamer()
+    streamer = live("pose").HostPoseStreamer()
 
     sent = []
 
@@ -1015,11 +1026,9 @@ def test_heartbeat_resends_unchanged_pose(bpy, live_sync):
     def updates():
         return len([m for m in sent if m["action"] == "update"])
 
-    streamer.armature = armature
-    streamer.armature_uuid = "test-armature-uuid"
     streamer.frame = bpy.context.scene.frame_current
-    streamer._bones = {
-        "Bone": {
+    streamer._items = {
+        ("test-armature-uuid", "Bone"): {
             "original": armature.pose.bones["Bone"].matrix_basis.copy(),
             "sent": None,
         },
@@ -1027,8 +1036,8 @@ def test_heartbeat_resends_unchanged_pose(bpy, live_sync):
     streamer.state = live_sync.INTERACTING
 
     broadcaster = _FakeBroadcaster()
-    real_active = live_sync.HostPoseStreamer._active_armature
-    live_sync.HostPoseStreamer._active_armature = staticmethod(lambda: armature)
+    real_active = live("pose").HostPoseStreamer._active_armature
+    live("pose").HostPoseStreamer._active_armature = staticmethod(lambda: armature)
     try:
         streamer._update(broadcaster, force=True)
         first = updates()
@@ -1053,7 +1062,7 @@ def test_heartbeat_resends_unchanged_pose(bpy, live_sync):
         # has to be re-wrapped: assigning it bare would turn it into an
         # instance method and every later self._active_armature() call would
         # pass an argument it does not accept.
-        live_sync.HostPoseStreamer._active_armature = staticmethod(real_active)
+        live("pose").HostPoseStreamer._active_armature = staticmethod(real_active)
 
 
 def test_action_delta_detects_moved_keyframe(bpy, multi_user):
@@ -1354,7 +1363,7 @@ def test_multi_turn_rotation_is_preserved(bpy, live_sync):
 
     armature = build_scene(bpy, with_action=True)
     action = armature.animation_data.action
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
     bone = armature.pose.bones["Bone"]
     bone.rotation_mode = "XYZ"
 
@@ -1490,7 +1499,7 @@ def test_invalidate_overlays_does_not_restore(bpy, live_sync):
 
     armature = build_scene(bpy, with_action=True)
     action = armature.animation_data.action
-    applier = live_sync.ClientPoseApplier()
+    applier = live("pose").ClientPoseApplier()
 
     applier.apply({
         "channel": "live_sync", "action": "start",

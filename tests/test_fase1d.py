@@ -27,6 +27,7 @@ Covers ORDEN-FASE-1D v1.0 criteria AC-F1D-01..08:
 Look for the final `RESULT: PASS` / `RESULT: FAIL` line.
 """
 
+import importlib
 import shutil
 import sys
 import tempfile
@@ -52,6 +53,11 @@ def check(condition, label):
 
 def section(title):
     print(f"\n=== {title} ===")
+
+
+def live(name):
+    """A module of the live types, inside the staged package."""
+    return importlib.import_module(f"{PACKAGE_NAME}.live.{name}")
 
 
 def bootstrap():
@@ -128,13 +134,13 @@ def msg(action, uuid, bone, frame=30, **extra):
 
 def temp_actions(bpy, live_sync):
     return [a for a in bpy.data.actions
-            if a.name.startswith(live_sync.TEMP_ACTION_PREFIX)]
+            if a.name.startswith(live("overlay").TEMP_ACTION_PREFIX)]
 
 
 def test_no_action_creates_temp(bpy, live_sync):
     section("AC-F1D-01/04: sin Action -> Action temporal + keyframe, limpieza")
     arm = build_armature(bpy, "uuid-noaction", with_action=False)
-    ap = live_sync.ClientPoseApplier()
+    ap = live("pose").ClientPoseApplier()
     ap.apply(msg("start", "uuid-noaction", "Bone"))
     ap.apply(msg("update", "uuid-noaction", "Bone"))
     temps = temp_actions(bpy, live_sync)
@@ -156,7 +162,7 @@ def test_ki09_no_slot_fallback(bpy, live_sync):
     arm = build_armature(bpy, "uuid-ki09", with_action=True, assign_slot=False)
     original = arm.animation_data.action
     check(arm.animation_data.action_slot is None, "precond: action_slot None")
-    ap = live_sync.ClientPoseApplier()
+    ap = live("pose").ClientPoseApplier()
     ap.apply(msg("start", "uuid-ki09", "Bone"))
     ap.apply(msg("update", "uuid-ki09", "Bone"))
     temps = temp_actions(bpy, live_sync)
@@ -184,7 +190,7 @@ def test_with_action_unchanged(bpy, live_sync):
     section("AC-F1D-03: con Action utilizable -> comportamiento actual")
     arm = build_armature(bpy, "uuid-with", with_action=True)
     original = arm.animation_data.action
-    ap = live_sync.ClientPoseApplier()
+    ap = live("pose").ClientPoseApplier()
     ap.apply(msg("start", "uuid-with", "Bone"))
     ap.apply(msg("update", "uuid-with", "Bone"))
     check(not temp_actions(bpy, live_sync), "AC-F1D-03: no temporary Action when usable")
@@ -199,7 +205,7 @@ def test_with_action_unchanged(bpy, live_sync):
 def test_multi_bone_shared_temp(bpy, live_sync):
     section("AC-F1D-07: multi-hueso comparte un Action temporal")
     arm = build_armature(bpy, "uuid-multi", with_action=False, bones=("Bone", "Bone2"))
-    ap = live_sync.ClientPoseApplier()
+    ap = live("pose").ClientPoseApplier()
     for bone in ("Bone", "Bone2"):
         ap.apply(msg("start", "uuid-multi", bone))
         ap.apply(msg("update", "uuid-multi", bone))
@@ -214,7 +220,7 @@ def test_multi_bone_shared_temp(bpy, live_sync):
 def test_confirm_without_key_cleans_temp(bpy, live_sync):
     section("AC-F1D-04/05: confirmar sin keyframe no persiste el temporal")
     arm = build_armature(bpy, "uuid-confirm", with_action=False)
-    ap = live_sync.ClientPoseApplier()
+    ap = live("pose").ClientPoseApplier()
     ap.apply(msg("start", "uuid-confirm", "Bone"))
     ap.apply(msg("update", "uuid-confirm", "Bone"))
     ap.apply(msg("end", "uuid-confirm", "Bone", is_cancelled=False))
@@ -226,7 +232,7 @@ def test_confirm_without_key_cleans_temp(bpy, live_sync):
 def test_confirm_no_orphan_on_switch(bpy, live_sync):
     section("VP-23 C / A-02: confirmar sin keyframe no deja huérfano al cambiar hueso")
     arm = build_armature(bpy, "uuid-switch", with_action=True, bones=("Bone", "Bone2"))
-    ap = live_sync.ClientPoseApplier()
+    ap = live("pose").ClientPoseApplier()
     ap.apply(msg("start", "uuid-switch", "Bone"))
     ap.apply(msg("update", "uuid-switch", "Bone"))
     ap.apply(msg("end", "uuid-switch", "Bone", is_cancelled=False))
@@ -246,14 +252,14 @@ def test_confirm_no_orphan_on_switch(bpy, live_sync):
 def test_disconnect_and_invalidate(bpy, live_sync):
     section("AC-F1D-06: cleanup / invalidate_overlays descartan el temporal")
     arm = build_armature(bpy, "uuid-disc", with_action=False)
-    ap = live_sync.ClientPoseApplier()
+    ap = live("pose").ClientPoseApplier()
     ap.apply(msg("start", "uuid-disc", "Bone"))
     ap.apply(msg("update", "uuid-disc", "Bone"))
     ap.cleanup()
     check(not temp_actions(bpy, live_sync), "AC-F1D-06: cleanup removes temporary Action")
 
     arm2 = build_armature(bpy, "uuid-inv", with_action=False)
-    ap2 = live_sync.ClientPoseApplier()
+    ap2 = live("pose").ClientPoseApplier()
     ap2.apply(msg("start", "uuid-inv", "Bone"))
     ap2.apply(msg("update", "uuid-inv", "Bone"))
     ap2.invalidate_overlays("test durable apply")
@@ -264,7 +270,7 @@ def test_disconnect_and_invalidate(bpy, live_sync):
 def test_no_publication(bpy, live_sync, multi_user):
     section("AC-F1D-08: el Action temporal nunca se publica")
     arm = build_armature(bpy, "uuid-pub", with_action=False)
-    ap = live_sync.ClientPoseApplier()
+    ap = live("pose").ClientPoseApplier()
     ap.apply(msg("start", "uuid-pub", "Bone"))
     ap.apply(msg("update", "uuid-pub", "Bone"))
     temps = temp_actions(bpy, live_sync)
