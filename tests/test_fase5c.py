@@ -7,6 +7,11 @@ rest of the add-on names none, and what travels and what the Client keys is the
 same as before. A single place decides where the temporary keyframe goes, with
 an Action or without one.
 
+P5c-02: the temporary keyframe leaves the curves exactly as they were, moves
+instead of being created at each frame, gives back what had no Action, keeps
+out of an incoming Action that is not its own, and waits while the user of the
+Client drags keyframes. The period of the Elastic easing travels.
+
 Look for the final `RESULT: PASS` line.
 """
 
@@ -17,6 +22,7 @@ import queue
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -400,13 +406,413 @@ def one_place(bpy):
     purge(bpy)
 
 
+def pose_message(action, uuid="cosa", bone="uno", frame=5.0, x=9.0):
+    return {"channel": live("adapter").CHANNEL, "kind": "pose",
+            "action": action, "frame": frame, "armature_uuid": uuid,
+            "bone_name": bone, "location": (x, 2, 3), "rotation_mode": "XYZ",
+            "rotation": (0, 0, 0), "scale": (1, 1, 1)}
+
+
+def object_message(action, uuid="cosa", frame=5.0, x=9.0):
+    return {"channel": live("adapter").CHANNEL, "kind": "object_transform",
+            "action": action, "frame": frame, "object_uuid": uuid,
+            "location": (x, 2, 3), "rotation_mode": "XYZ",
+            "rotation": (1, 0, 0), "scale": (2, 1, 1)}
+
+
+def curves_of(obj):
+    from bpy_extras import anim_utils
+    animation = obj.animation_data
+    return anim_utils.action_get_channelbag_for_slot(
+        animation.action, animation.action_slot).fcurves
+
+
+def exact(obj):
+    """Every keyframe with its handles, and the shape of the curves."""
+    return [
+        (curve.data_path, curve.array_index,
+         [(*point.co, *point.handle_left, *point.handle_right,
+           point.handle_left_type, point.handle_right_type,
+           point.interpolation) for point in curve.keyframe_points],
+         [curve.evaluate(frame) for frame in range(0, 60)])
+        for curve in curves_of(obj)]
+
+
+def near(one, other):
+    if isinstance(one, (list, tuple)):
+        return len(one) == len(other) and all(map(near, one, other))
+    if isinstance(one, float):
+        return abs(one - other) < 1e-4
+    return one == other
+
+
+HANDLES = ('FREE', 'ALIGNED', 'VECTOR', 'AUTO', 'AUTO_CLAMPED')
+
+
+def exact_curves(bpy):
+    section("P5c-02: las curvas quedan identicas (AC-F5C-01)")
+    # Between keyframes, on one, before the first and past the last
+    path = (5, 6, 7, 15, 20, 21, 33, 34, 50, 0, -3, 12, 12)
+    for handles in HANDLES:
+        for kind, make, message in (("pose", rig, pose_message),
+                                    ("object_transform", empty,
+                                     object_message)):
+            purge(bpy)
+            obj = make(bpy, "cosa", 1, 10, 20, 32)
+            for curve in curves_of(obj):
+                for number, point in enumerate(curve.keyframe_points):
+                    point.co.y = (0, 4, 1, 6)[number]
+                    point.handle_left_type = handles
+                    point.handle_right_type = handles
+                curve.update()
+                if handles in {'FREE', 'ALIGNED'}:
+                    for point in curve.keyframe_points:
+                        x, y = point.co
+                        point.handle_left = (x - 4, y - 1)
+                        point.handle_right = (x + 4, y + 1)
+                    curve.update()
+            before = exact(obj)
+            client = live_client(kind)
+            client.apply(message("start"))
+            shown = True
+            for frame in path:
+                client.apply(message("update", frame=frame, x=frame / 2))
+                curve = curves_of(obj)[0]
+                found = [point.co.y for point in curve.keyframe_points
+                         if abs(point.co.x - frame) < 1e-4]
+                extra = 0 if frame == 20 else 1
+                shown = (shown and found == [frame / 2]
+                         and len(curve.keyframe_points) == 4 + extra)
+            check(shown, f"{kind} {handles}: uno solo, y en cada fotograma")
+            client.apply(message("end"))
+            check(near(exact(obj), before),
+                  f"{kind} {handles}: puntos, asas y forma como estaban")
+
+    # What is seen while it moves is what inserting it there gives
+    for handles in HANDLES:
+        shapes = []
+        for path in ((5, 6, 8), (8,)):
+            purge(bpy)
+            obj = empty(bpy, "cosa", 1, 10, 20)
+            for curve in curves_of(obj):
+                for point in curve.keyframe_points:
+                    point.handle_left_type = handles
+                    point.handle_right_type = handles
+                curve.update()
+            client = live_client("object_transform")
+            client.apply(object_message("start"))
+            for frame in path:
+                client.apply(object_message("update", frame=frame))
+            shapes.append(exact(obj))
+        check(near(*shapes), f"{handles}: movido se ve igual que insertado")
+    purge(bpy)
+
+
+def live_client(kind):
+    from multi_user import live_sync
+    return live_sync.LiveSyncEngine().clients[kind]
+
+
+def less_work(bpy):
+    """The temporary keyframe is moved, and what does not change is left."""
+    section("P5c-02: el keyframe temporal se mueve (AC-F5C-02 a 04)")
+    overlay = live("overlay")
+    purge(bpy)
+    obj = rig(bpy, "cosa", 1, 30)
+    client = live_client("pose")
+    client.apply(pose_message("start"))
+    client.apply(pose_message("update", frame=5))
+    with mock.patch.object(overlay.TemporaryKey, "_insert") as inserted, \
+            mock.patch.object(overlay.TemporaryKey, "_remove") as removed:
+        for frame in (6, 7, 20, 8):
+            client.apply(pose_message("update", frame=frame))
+    check(not inserted.called and not removed.called,
+          "al cambiar de fotograma no se borra ni se crea")
+
+    with mock.patch.object(overlay.TemporaryKey, "put",
+                           autospec=True) as written:
+        client.apply(pose_message("update", frame=8))
+    check(not written.called, "el mismo dato otra vez no escribe nada")
+
+    curve = curves_of(obj)[0]
+    point = next(p for p in curve.keyframe_points if abs(p.co.x - 8) < .1)
+    curve.keyframe_points.remove(point)
+    next(iter(client._edits.values())).checked -= 2
+    client.apply(pose_message("update", frame=8))
+    check(8 in [round(p.co.x) for p in curves_of(obj)[0].keyframe_points],
+          "si algo lo borra, vuelve en un segundo")
+    client.apply(pose_message("end"))
+    purge(bpy)
+
+
+def close_frames(bpy):
+    section("P5c-02: keyframes en fotogramas con decimales (AC-F5C-32)")
+    purge(bpy)
+    obj = empty(bpy, "cosa", 1, 10.3, 20)
+    before = exact(obj)
+    client = live_client("object_transform")
+    client.apply(object_message("start", frame=10))
+    client.apply(object_message("update", frame=10))
+    points = [(round(p.co.x, 3), round(p.co.y, 3))
+              for p in curves_of(obj)[0].keyframe_points]
+    check(points == [(1, 1), (10, 9), (10.3, 10.3), (20, 20)],
+          "el de 10.3 no se toca con el Host en el 10")
+    client.apply(object_message("update", frame=11))
+    client.apply(object_message("end"))
+    check(near(exact(obj), before), "y al terminar todo esta como estaba")
+    purge(bpy)
+
+
+def without_action(bpy):
+    section("P5c-02: sin Action vuelve a su sitio (AC-F5C-29)")
+    view = bpy.context.view_layer
+
+    def where(item):
+        return [round(value, 4) for channel in (
+            item.location, item.rotation_euler, item.scale)
+            for value in channel]
+
+    for kind, make, message in (("pose", rig, pose_message),
+                                ("object_transform", empty, object_message)):
+        purge(bpy)
+        obj = make(bpy, "cosa")
+        item = obj.pose.bones["uno"] if kind == "pose" else obj
+        item.rotation_mode = 'XYZ'
+        item.location, item.scale = (1, 1, 1), (1, 1, 3)
+        before = where(item)
+        client = live_client(kind)
+
+        def drag():
+            client.apply(message("start"))
+            client.apply(message("update"))
+            bpy.context.scene.frame_set(5)
+            view.update()
+
+        drag()
+        check(where(item) != before, f"{kind}: sigue al Host")
+        client.apply(message("end"))
+        view.update()
+        check(where(item) == before, f"{kind}: al deseleccionar, vuelve")
+        drag()
+        client.invalidate_overlays("prueba")
+        view.update()
+        check(where(item) == before and not bpy.data.actions,
+              f"{kind}: tambien si se descarta")
+
+        # Its final transform arrives with the thing still selected
+        drag()
+        item.location = (4, 4, 4)
+        client.received("cosa")
+        client.apply(message("end"))
+        view.update()
+        check(where(item)[:3] == [4, 4, 4],
+              f"{kind}: si llega el dato definitivo, queda ese")
+
+        # The Host inserts a keyframe
+        drag()
+        action = bpy.data.actions.new("del Host")
+        action.uuid = "del Host"
+        slot = action.slots.new('OBJECT', obj.name)
+        obj.animation_data.action = action
+        obj.animation_data.action_slot = slot
+        item.location = (9, 2, 3)
+        item.keyframe_insert("location", frame=5)
+        client.invalidate_overlays("llega", {"del Host"})
+        client.apply(message("update"))
+        client.apply(message("end"))
+        view.update()
+        bpy.context.scene.frame_set(5)
+        check(where(item)[:3] == [9, 2, 3]
+              and [a.name for a in bpy.data.actions] == ["del Host"],
+              f"{kind}: con un keyframe del Host, manda ese")
+    purge(bpy)
+
+
+def incoming_action(bpy):
+    section("P5c-02: llega una Action (AC-F5C-30)")
+    purge(bpy)
+    one = empty(bpy, "una", 1, 20)
+    two = empty(bpy, "otra", 1, 20)
+    loose = empty(bpy, "suelta")
+    one.animation_data.action.uuid = "a1"
+    two.animation_data.action.uuid = "a2"
+    client = live_client("object_transform")
+    before = exact(two)
+    for name in ("una", "otra", "suelta"):
+        for action in ("start", "update"):
+            client.apply(object_message(action, name))
+    temporary = loose.animation_data.action
+    during, kept = exact(two), exact(loose)
+    client.invalidate_overlays("llega la Action de una", {"a1"})
+    check(near(exact(two), during), "los de otra Action no se tocan")
+    check(loose.animation_data.action == temporary
+          and near(exact(loose), kept), "ni los de un objeto sin Action")
+    for name in ("una", "otra", "suelta"):
+        client.apply(object_message("end", name))
+    check(near(exact(two), before) and not loose.animation_data.action
+          and len(bpy.data.actions) == 2, "y cada uno se retira al terminar")
+    purge(bpy)
+
+
+def dragging_waits(bpy):
+    section("P5c-02: el Cliente arrastra keyframes (AC-F5C-31)")
+    from multi_user import live_sync, timers
+    transform = live("transform")
+
+    def window(name, mode="", editor='VIEW_3D'):
+        return SimpleNamespace(
+            modal_operators=[SimpleNamespace(
+                bl_idname=name, properties=SimpleNamespace(mode=mode))],
+            screen=SimpleNamespace(areas=[SimpleNamespace(type=editor)]))
+
+    for expected, *case in (
+            (True, "TRANSFORM_OT_transform", "TIME_TRANSLATE"),
+            (True, "TRANSFORM_OT_translate", "", 'GRAPH_EDITOR'),
+            (False, "TRANSFORM_OT_translate", ""),
+            (False, "SCREEN_OT_animation_play")):
+        context = SimpleNamespace(window_manager=SimpleNamespace(
+            windows=[window(*case)]))
+        with mock.patch.object(transform, "bpy",
+                               SimpleNamespace(context=context)):
+            check(transform.dragging_keyframes() == expected,
+                  f"{case[0]} {case[1:]}: {'espera' if expected else 'sigue'}")
+
+    purge(bpy)
+    obj = empty(bpy, "cosa", 1, 20)
+    before = exact(obj)
+    engine = live_sync.LiveSyncEngine()
+    engine.receiver = SimpleNamespace(inbox=queue.Queue())
+
+    def arrive(*messages):
+        for message in messages:
+            engine.receiver.inbox.put(message)
+        engine._drain_inbox()
+
+    arrive(object_message("start"), object_message("update"))
+    during = exact(obj)
+    with mock.patch.object(live_sync, "dragging_keyframes",
+                           return_value=True):
+        for frame in range(6, 200):
+            arrive(object_message("update", frame=frame))
+        check(near(exact(obj), during), "mientras arrastra no se escribe")
+        check(len(engine._batch) == 1, "y de lo que llega se guarda lo ultimo")
+        graph = mock.MagicMock()
+        with mock.patch.object(timers, "session", graph), \
+                mock.patch.object(timers.porcelain, "apply") as applied:
+            graph.state = timers.STATE_ACTIVE
+            timers.ApplyTimer().execute()
+        check(not applied.called and not graph.repository.mock_calls,
+              "las Actions tambien esperan")
+    engine._drain_inbox()
+    check(199 in [round(p.co.x) for p in curves_of(obj)[0].keyframe_points],
+          "al soltar se pone al dia")
+    with mock.patch.object(live_sync, "dragging_keyframes",
+                           return_value=True):
+        arrive(object_message("end"))
+    engine._drain_inbox()
+    check(near(exact(obj), before), "y si el Host acabo, se retira")
+    purge(bpy)
+
+
+def applying_rests(bpy):
+    section("P5c-02: un Cliente que no da abasto (AC-F5C-03)")
+    from multi_user import live_sync
+    purge(bpy)
+    obj = rig(bpy, "cosa", 1, 30)
+    engine = live_sync.LiveSyncEngine()
+    engine.receiver = SimpleNamespace(inbox=queue.Queue())
+
+    def shown():
+        return [round(p.co.x) for p in curves_of(obj)[0].keyframe_points]
+
+    def send(*messages):
+        for message in messages:
+            engine.receiver.inbox.put(message)
+        engine._drain_inbox()
+
+    send(pose_message("start"), pose_message("update", frame=5))
+    check(shown() == [1, 5, 30], "lo primero se ve")
+    engine._rest_until = time.monotonic() + 60
+    send(pose_message("update", frame=6))
+    send(pose_message("update", frame=7))
+    check(shown() == [1, 5, 30], "lo que solo mueve espera")
+    engine._rest_until = 0
+    send()
+    check(shown() == [1, 7, 30], "y luego se ve lo ultimo")
+    engine._rest_until = time.monotonic() + 60
+    send(pose_message("end"))
+    check(shown() == [1, 30], "al deseleccionar se quita sin esperar")
+    for took, waits in ((0.001, False), (0.03, True), (9, True)):
+        engine._rest_until = 0
+        with mock.patch.object(live_sync, "QUICK", 0.005):
+            engine._rest(took)
+        left = engine._rest_until - time.monotonic()
+        check((left > 0) == waits and left <= live_sync.LONGEST_REST,
+              f"tras {took} s, {'espera un poco' if waits else 'no espera'}")
+    purge(bpy)
+
+
+def elastic_period(bpy):
+    section("P5c-02: el periodo de Elastic viaja (AC-F5C-19)")
+    from multi_user.bl_types.bl_action import BlAction
+    purge(bpy)
+    obj = empty(bpy, "cosa", 1, 20)
+    action = obj.animation_data.action
+    for curve in curves_of(obj):
+        curve.keyframe_points[0].interpolation = 'ELASTIC'
+        curve.keyframe_points[0].period = 3
+    first = BlAction.dump(action)
+    curves_of(obj)[0].keyframe_points[0].period = 7
+    second = BlAction.dump(action)
+    BlAction.load(first, action)
+    BlAction.load(second, action)
+    check([curve.keyframe_points[0].period for curve in curves_of(obj)]
+          == [7, 3, 3], "cambiar solo el periodo llega")
+
+    def strip(data):
+        """As in the snapshots saved before this patch."""
+        if isinstance(data, dict):
+            return {key: strip(value) for key, value in data.items()
+                    if key != "period"}
+        if isinstance(data, (list, tuple)):
+            return type(data)(map(strip, data))
+        return data
+
+    BlAction.load(strip(first), action)
+    check(len(curves_of(obj)[0].keyframe_points) == 2
+          and curves_of(obj)[0].keyframe_points[0].interpolation == 'ELASTIC',
+          "un .db anterior, sin periodo, se abre igual")
+    purge(bpy)
+
+
+def odd_names(bpy):
+    section("P5c-02: huesos con comillas en el nombre")
+    purge(bpy)
+    name = 'hue"so'
+    obj = rig(bpy, "cosa", bones=(name,))
+    client = live_client("pose")
+    for action in ("start", "update"):
+        client.apply(pose_message(action, bone=name))
+    bpy.context.scene.frame_set(5)
+    bpy.context.view_layer.update()
+    check(tuple(obj.pose.bones[name].location) == (9, 2, 3), "siguen al Host")
+    client.apply(pose_message("end", bone=name))
+    check(tuple(obj.pose.bones[name].location) == (0, 0, 0), "y vuelven")
+    purge(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
     import addon_utils
     addon_utils.enable(PACKAGE_NAME, default_set=True, persistent=True)
+    from multi_user import live_sync
+    live_sync.QUICK = 60  # however slow this machine is, nothing waits
 
-    for test in (types_apart, type_by_registering, same_messages, one_place):
+    for test in (types_apart, type_by_registering, same_messages, one_place,
+                 exact_curves, less_work, close_frames, without_action,
+                 incoming_action, dragging_waits, applying_rests,
+                 elastic_period, odd_names):
         try:
             test(bpy)
         except Exception:

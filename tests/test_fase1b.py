@@ -821,6 +821,7 @@ def test_interaction_registry_blender():
 
     engine.clients["object_transform"] = _RecordingObjectApplier()
     inbox = queue.Queue()
+    engine._rest = lambda took: None  # each message is applied at once
     engine.receiver = types.SimpleNamespace(inbox=inbox)
 
     base = {"channel": "live_sync", "action": "update", "armature_uuid": "a", "bone_name": "b"}

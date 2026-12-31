@@ -18,6 +18,7 @@
 """Live type ``pose``: the bones selected in Pose Mode."""
 
 import bpy
+from bpy.utils import escape_identifier
 
 from . import overlay
 from .adapter import CHANNEL
@@ -81,4 +82,4 @@ class ClientPoseApplier(overlay.OverlayApplier):
 
     @staticmethod
     def _path(key, channel):
-        return f'pose.bones["{key[1]}"].{channel}'
+        return f'pose.bones["{escape_identifier(key[1])}"].{channel}'

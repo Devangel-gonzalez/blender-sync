@@ -35,6 +35,7 @@ KEYFRAME = [
     'amplitude',
     'co',
     'back',
+    'period',
     'handle_left',
     'handle_right',
     'easing',
@@ -51,7 +52,7 @@ MODIFIER_UI = ('active', 'is_valid')
 CURVE_IGNORE = ('name', 'group')
 
 # Absent from the session snapshots (.db) saved before P5-04 (auto_smoothing)
-# and P5-06 (the others).
+# and P5-06 (the others). The period of the keyframes, before P5c-02.
 CURVE_SETTINGS = ('auto_smoothing', 'extrapolation', 'mute')
 DRIVER_IGNORE = ('name', 'is_fallback_used')
 
@@ -338,8 +339,10 @@ def load_fcurve(fcurve_data, fcurve):
 
     if use_numpy:
         keyframe_points.add(fcurve_data['keyframes_count'])
+        points_data = fcurve_data["keyframe_points"]
         np_load_collection(
-            fcurve_data["keyframe_points"], keyframe_points, KEYFRAME)
+            points_data, keyframe_points,
+            [name for name in KEYFRAME if name in points_data])
 
     else:
         # paste dumped keyframes
@@ -379,6 +382,8 @@ def fcurve_holds(fcurve_data, fcurve) -> bool:
     """Whether the curve already is what load_fcurve would make of it."""
     ignore = CURVE_IGNORE + tuple(
         setting for setting in CURVE_SETTINGS if setting not in fcurve_data)
+    if 'period' not in fcurve_data['keyframe_points']:
+        ignore += ('period',)
     return holds(
         lambda: dump_fcurve(fcurve, use_numpy=fcurve_data.get('use_numpy')),
         fcurve_data, ignore)

@@ -77,5 +77,11 @@ class ClientAdapter:
         """Keys of what is still as it was shown, unedited in this Client."""
         return set()
 
-    def redraw(self):
-        """Redraw what Blender does not when a script changes it."""
+    def received(self, uuid: str):
+        """The final data of this datablock has just been loaded."""
+
+    def start(self):
+        """Several messages that arrived together are about to be applied."""
+
+    def finish(self):
+        """They have been. Redraw what Blender does not by itself."""

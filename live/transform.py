@@ -103,6 +103,32 @@ def interactive_transform_active():
     return None
 
 
+# Operators that keep hold of keyframes while they run: those of the Dope Sheet
+# and the Graph Editor, and the sliders of Pose Mode.
+KEY_OPERATORS = ("ACTION_OT_", "GRAPH_OT_", "NLA_OT_", "POSE_OT_")
+
+
+def dragging_keyframes() -> bool:
+    """Whether the user is dragging keyframes in this Blender.
+
+    Until they are released, Blender points at them in memory. Writing in their
+    curves, or loading their Action, moves them and crashes it (OBS-F1-05).
+
+    A transform does not tell in which editor it runs, so any of them counts if
+    there is a Graph Editor open. The Dope Sheet has modes of its own."""
+    for window in bpy.context.window_manager.windows:
+        for op in window.modal_operators:
+            name = op.bl_idname
+            if name.startswith(KEY_OPERATORS):
+                return True
+            if name in TRANSFORM_OPERATORS and (
+                    getattr(op.properties, "mode", "").startswith("TIME_")
+                    or any(area.type == 'GRAPH_EDITOR'
+                           for area in window.screen.areas)):
+                return True
+    return False
+
+
 def _operator_identities(op):
     """Yield every name Blender may expose for a running operator.
 

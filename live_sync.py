@@ -43,7 +43,8 @@ from replication.interface import session
 
 from . import interaction_registry
 from .live.adapter import CHANNEL, IDLE, INTERACTING
-from .live.transform import interactive_transform_active, matrices_equal
+from .live.transform import (dragging_keyframes, interactive_transform_active,
+                             matrices_equal)
 from .live.transport import LiveSyncBroadcaster, LiveSyncReceiver
 
 PORT_OFFSET = 1
@@ -52,6 +53,11 @@ TIMER_INTERVAL = 1.0 / 60.0  # main-thread tick rate
 # Seconds after a frame change of the playback during which only the next one
 # applies what has arrived: see LiveSyncEngine.apply_with_frame.
 FRAME_DRAIN_TIMEOUT = 0.25
+
+# Share of its time that a Client gives to applying, at most: with a whole rig
+# selected, it would do nothing else. What takes less than QUICK, as some bones,
+# never waits, and nothing waits longer than LONGEST_REST.
+APPLY_SHARE, QUICK, LONGEST_REST = 1 / 3, 0.005, 0.1
 
 
 def is_host() -> bool:
@@ -82,6 +88,8 @@ class LiveSyncEngine:
         self._endpoint = None
         self._last_tick_error_log = 0.0
         self._last_frame_drain = 0.0
+        self._batch = []  # what has arrived and is not applied yet
+        self._rest_until = 0.0  # what only moves waits until then
 
     # -- transport -------------------------------------------------------- #
 
@@ -176,7 +184,7 @@ class LiveSyncEngine:
             if (time.monotonic() - self._last_frame_drain
                     > FRAME_DRAIN_TIMEOUT):
                 self._drain_inbox()
-            if not enabled:
+            if not enabled and not dragging_keyframes():
                 for client in self.clients.values():
                     if client.state != IDLE:
                         client.cleanup()
@@ -190,14 +198,50 @@ class LiveSyncEngine:
             self._drain_inbox()
 
     def _drain_inbox(self):
-        inbox = self.receiver.inbox
-        if inbox.empty():
+        """Apply what has arrived, unless the user of this Client is dragging
+        keyframes: it is then kept, and applied when they are released."""
+        self._collect()
+        if not self._batch or dragging_keyframes():
             return
+        if time.monotonic() < self._rest_until and all(
+                message.get("action") == "update" for message in self._batch):
+            return
+        batch, self._batch = self._batch, []
+        start = time.monotonic()
 
-        batch = []
+        kinds = [interaction_registry.message_kind(m) for m in batch]
+        clients = [self.clients[kind] for kind in dict.fromkeys(kinds)]
+        for client in clients:
+            client.start()
+        try:
+            for kind, message in zip(kinds, batch):
+                try:
+                    self.clients[kind].apply(message)
+                except Exception as e:
+                    logging.info(f"Live Sync: bad message ignored ({e!r})")
+        finally:
+            for client in clients:
+                client.finish()
+        self._rest(time.monotonic() - start)
+
+        if logging.getLogger().isEnabledFor(logging.INFO):
+            actions = collections.Counter(m.get("action") for m in batch)
+            summary = ", ".join(f"{k}={v}" for k, v in sorted(actions.items()))
+            logging.info(f"Live Sync: viewer applied {len(batch)} message(s) "
+                         f"[{summary}]")
+
+    def _rest(self, took: float):
+        if took > QUICK:
+            self._rest_until = time.monotonic() + min(
+                LONGEST_REST, took * (1 / APPLY_SHARE - 1))
+
+    def _collect(self):
+        """Take what has arrived, keeping only the newest update of each thing.
+        The start and end signals keep their order."""
+        inbox, arrived = self.receiver.inbox, []
         for _ in range(inbox.qsize()):
             try:
-                batch.append(inbox.get_nowait())
+                arrived.append(inbox.get_nowait())
             except queue.Empty:
                 break
 
@@ -205,38 +249,20 @@ class LiveSyncEngine:
         # Legacy pose messages (no "kind") are accepted as pose; unknown or
         # inactive kinds are dropped here, before coalescing and before
         # the applier, so they can never create an overlay or touch the graph.
-        batch = [m for m in batch if interaction_registry.accepts(m)]
-        if not batch:
+        arrived = [m for m in arrived if interaction_registry.accepts(m)]
+        if not arrived:
             return
+        batch = self._batch + arrived
 
-        # Coalesce: only the newest update per entity matters, but start/end
-        # signals must keep their relative order.
-        kinds = [interaction_registry.message_kind(m) for m in batch]
-        entities = [(kind, interaction_registry.entity_key(kind, m))
-                    for kind, m in zip(kinds, batch)]
+        entities = []
+        for message in batch:
+            kind = interaction_registry.message_kind(message)
+            entities.append(
+                (kind, interaction_registry.entity_key(kind, message)))
         updates = [m.get("action") == "update" for m in batch]
         newest = {entity: i for i, entity in enumerate(entities) if updates[i]}
-        superseded = {i for i, entity in enumerate(entities)
-                      if updates[i] and newest[entity] != i}
-
-        for i, message in enumerate(batch):
-            if i in superseded:
-                continue
-            try:
-                self.clients[kinds[i]].apply(message)
-            except Exception as e:
-                logging.info(f"Live Sync: bad message ignored ({e!r})")
-
-        for kind in dict.fromkeys(kinds):
-            self.clients[kind].redraw()
-
-        if logging.getLogger().isEnabledFor(logging.INFO):
-            actions = collections.Counter(m.get("action") for m in batch)
-            summary = ", ".join(f"{k}={v}" for k, v in sorted(actions.items()))
-            logging.info(
-                f"Live Sync: viewer applied {len(batch) - len(superseded)}"
-                f"/{len(batch)} message(s) [{summary}]"
-            )
+        self._batch = [m for i, m in enumerate(batch)
+                       if not updates[i] or newest[entities[i]] == i]
 
     @staticmethod
     def _runtime_settings():
@@ -264,6 +290,7 @@ class LiveSyncEngine:
             self.receiver.stop()
             self.receiver = None
 
+        self._batch.clear()
         self._endpoint = None
         self._is_host = False
 
@@ -324,6 +351,12 @@ def invalidate_overlays(reason: str, actions=None):
     """
     for client in engine.clients.values():
         client.invalidate_overlays(reason, actions)
+
+
+def received(uuid: str):
+    """The final data of this datablock has just been loaded in this Client."""
+    for client in engine.clients.values():
+        client.received(uuid)
 
 
 def shutdown():

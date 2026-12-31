@@ -178,6 +178,7 @@ class ApplyTimer(Timer):
         if self._applied_data.get(uuid) is node_ref.data:
             return node_ref
         porcelain.apply(session.repository, uuid, force=True)
+        live_sync.received(uuid)
         self._applied_data[uuid] = node_ref.data
         return node_ref
 
@@ -191,7 +192,8 @@ class ApplyTimer(Timer):
                 and graph.get(dep).state == FETCHED}
 
     def execute(self):
-        if session and session.state == STATE_ACTIVE:
+        if (session and session.state == STATE_ACTIVE
+                and not live_sync.dragging_keyframes()):
             applied = False
             for node in session.repository.graph.keys():
                 node_ref = session.repository.graph.get(node)
@@ -236,6 +238,7 @@ class ApplyTimer(Timer):
                         # that returns to FETCHED carrying the same object is
                         # recognised as having nothing new.
                         self._applied_data[node] = node_ref.data
+                        live_sync.received(node)
                         impl = session.repository.rdp.get_implementation(node_ref.instance)
                         if impl.bl_reload_parent:
                             for parent in session.repository.graph.get_parents(node):

@@ -22,9 +22,13 @@ temporary one when there is none (D-60), and all of it is taken back when the
 Host ends. Only OverlayApplier._open tells one case from the other (D-66).
 """
 
+import itertools
 import logging
+import math
+import time
 
 import bpy
+from bpy_extras import anim_utils
 from replication.interface import session
 
 from .. import interaction_registry, shared_data
@@ -36,17 +40,41 @@ from .transform import MATRIX_EPSILON, channel_values, rotation_path
 TEMP_ACTION_PREFIX = "TL_pose_overlay_"
 
 
-def _find_point(fcurve, frame: float):
-    """Fresh lookup of the keyframe at a frame.
+# As close as Blender itself takes two keyframes for the same one when it inserts
+# them (BEZT_BINARYSEARCH_THRESH).
+SAME_FRAME = 0.01
 
-    Keyframe wrappers are invalidated as soon as the point collection is
-    rebuilt (an insert, or an fcurve.update()), so they must never be held
-    across operations - always re-resolve by frame right before use.
-    """
-    for point in fcurve.keyframe_points:
-        if abs(point.co.x - frame) < 0.5:
-            return point
+# What is shown is looked at again this often even if nothing new arrives, in
+# case something else has removed it.
+CHECK_INTERVAL = 1.0
+
+# Handles that Blender works out from the neighbours, whatever they were.
+FLOWING_HANDLES = frozenset({"AUTO", "AUTO_CLAMPED", "VECTOR"})
+
+
+def _flowing(point) -> bool:
+    return (point.handle_left_type in FLOWING_HANDLES
+            and point.handle_right_type in FLOWING_HANDLES)
+
+
+def _index_at(points, frame: float):
+    """Index of the keyframe at a frame, or None. They are in order."""
+    index = _index_after(points, frame)
+    if index < len(points) and points[index].co.x < frame + SAME_FRAME:
+        return index
     return None
+
+
+def _index_after(points, frame: float) -> int:
+    """Index of the first keyframe that is not before a frame."""
+    low, high = 0, len(points)
+    while low < high:
+        middle = (low + high) // 2
+        if points[middle].co.x <= frame - SAME_FRAME:
+            low = middle + 1
+        else:
+            high = middle
+    return low
 
 
 def _fcurve_container(action, owner):
@@ -62,8 +90,6 @@ def _fcurve_container(action, owner):
     there is no governing slot the caller treats the Action as unusable and
     creates a temporary one (D-60).
     """
-    from bpy_extras import anim_utils
-
     animation_data = owner.animation_data
     slot = animation_data.action_slot if animation_data is not None else None
     if slot is None:
@@ -84,26 +110,157 @@ def redraw_keyframes():
                 area.tag_redraw()
 
 
+class TemporaryKey:
+    """The temporary keyframe of one F-Curve, and what it has to give back.
+
+    Only plain values are kept, never a keyframe: Blender moves them all in
+    memory each time that one is inserted or removed.
+    """
+
+    __slots__ = (
+        "frame", "index", "value", "flowing", "alone", "covered", "around",
+        "span")
+
+    def __init__(self):
+        self.frame = None  # None while there is none
+        self.index = 0
+        self.value = 0.0
+        self.flowing = False  # its own handles are worked out by Blender
+        self.alone = False  # in the curve
+        # Value and handles of the keyframe that was already there
+        self.covered = None
+        # Otherwise, frame and handles of those before and after: Blender
+        # shortens them when it inserts one between them, and does not give
+        # them back when it is removed.
+        self.around = ()
+        # Between which frames it can be moved, as if inserted again
+        self.span = None
+
+    def put(self, curve, frame: float, value: float):
+        """Have the keyframe there, moving it if that is enough: inserting and
+        removing one takes longer."""
+        points = curve.keyframe_points
+        point = self._point(points)
+        if point is not None and self.frame == frame and value == self.value:
+            return
+        if point is not None and self.frame != frame and not (
+                self.span and self.span[0] < frame < self.span[1]):
+            self._remove(points, point)
+            point = None
+        # As few properties as possible: Blender works after each of them
+        is_new = point is None
+        if is_new:
+            point = self._insert(points, frame, value)
+            self.alone = len(points) == 1
+            if not self.flowing:
+                point.handle_left.y = value
+                point.handle_right.y = value
+        where = (frame if self.covered is None else point.co.x, value)
+        if self.flowing or is_new:
+            point.co = where
+        else:
+            point.co_ui = where  # with its handles
+        self.frame, self.value = frame, value
+        if is_new or not self.alone:
+            curve.update()
+
+    def _point(self, points):
+        """The keyframe, or None if it is not there any more."""
+        if self.frame is None:
+            return None
+        try:
+            point = points[self.index]
+            if abs(point.co.x - self.frame) <= SAME_FRAME:
+                return point
+        except IndexError:
+            pass
+        self.index = _index_at(points, self.frame)
+        if self.index is None:
+            self.frame, self.index = None, 0
+            return None
+        return points[self.index]
+
+    def _insert(self, points, frame, value):
+        self.frame = frame
+        self.covered, self.around, self.span = None, (), None
+        self.index = index = _index_after(points, frame)
+        if index < len(points) and points[index].co.x < frame + SAME_FRAME:
+            point = points[index]
+            self.covered = (point.co.y, tuple(point.handle_left),
+                            tuple(point.handle_right))
+            self.flowing = len(points) > 1 and _flowing(point)
+            return point
+
+        before = points[index - 1] if index else None
+        after = points[index] if index < len(points) else None
+        beside = [point for point in (before, after) if point]
+        self.around = [(point.co.x, tuple(point.handle_left),
+                        tuple(point.handle_right)) for point in beside]
+        if all(map(_flowing, beside)):
+            self.span = (before.co.x + SAME_FRAME if before else -math.inf,
+                         after.co.x - SAME_FRAME if after else math.inf)
+        points.insert(frame, value, options={"FAST"})
+        # Alone in the curve, Blender leaves them where they are
+        self.flowing = len(points) > 1 and _flowing(points[index])
+        return points[index]
+
+    def take_out(self, curve):
+        """Leave the curve as it was before."""
+        points = curve.keyframe_points
+        point = self._point(points)
+        if point is not None:
+            self._remove(points, point)
+            curve.update()
+
+    def _remove(self, points, point):
+        self.frame = None
+        if self.covered:
+            point.co.y, point.handle_left, point.handle_right = self.covered
+        else:
+            points.remove(point, fast=True)
+            for frame, left, right in self.around:
+                index = _index_at(points, frame)
+                if index is not None:
+                    points[index].handle_left = left
+                    points[index].handle_right = right
+
+
 class Overlay:
-    """The temporary keyframe of one key, plus all that is needed to undo it."""
+    """The temporary keyframes of one key, plus all that is needed to undo them."""
 
     def __init__(self, key, owner, name: str, frame: int):
         self.key = key
         self.owner = owner  # the object that has the Action
         self.name = name
         self.frame = frame
-        # (data_path, array_index) -> plain-data backup. Holds no RNA wrappers.
-        self.backups = {}
-        # (data_path, array_index) for curves we had to add to the Action.
-        self.created_curves = []
+        # (data_path, array_index) -> TemporaryKey. Holds no RNA wrappers.
+        self.keys = {}
+        # Of those, the curves that had to be added to the Action, and what the
+        # property was: without a curve, nothing gives it back.
+        self.created = {}
         # (Action, slot handle) the keyframes were written into.
         self.target = None
+        # What is keyed, as (channel, (data_path, array_index)), and the rotation
+        # property that is in it.
+        self.channels, self.rotation = (), None
         # Whether that is the temporary Action of its owner (D-60).
         self.in_temp = False
-        # The rotation-mode diagnostic fires once per overlay. It cannot key
-        # off `backups` being empty: a frame change clears backups, so while
-        # the Host scrubs the timeline that would log on every single frame.
+        # What is shown, and when it was last looked at.
+        self.shown = None
+        self.checked = 0.0
+        # The rotation-mode diagnostic fires once per overlay.
         self.mode_logged = False
+
+
+class Place:
+    """Where the overlays of an owner are keyed now."""
+
+    def __init__(self, target, fcurves, record):
+        self.target = target
+        self.fcurves = fcurves
+        self.record = record  # of the temporary Action, or None (D-60)
+        self.curves = {(curve.data_path, curve.array_index): curve
+                       for curve in fcurves}
 
 
 class OverlayApplier(ClientAdapter):
@@ -130,6 +287,9 @@ class OverlayApplier(ClientAdapter):
         # a leftover in flight, not a late join, and must not resurrect the
         # overlay: nothing would ever clean it up again.
         self._ended = set()
+        # uuid -> Place, only while the messages that arrived together are
+        # applied. Nothing else can remove a curve then.
+        self._places = None
 
     # -- what each type knows --------------------------------------------- #
 
@@ -192,52 +352,66 @@ class OverlayApplier(ClientAdapter):
         slot = getattr(animation_data, "action_slot", None)
         return animation_data.action, slot.handle if slot else None
 
-    @classmethod
-    def _written_fcurves(cls, edit):
+    @staticmethod
+    def _written_fcurves(edit):
         """The F-Curves that hold the overlay, or None if they are gone.
 
         The Host may have given the owner another Action since then.
         """
-        action = cls._get_action(edit.owner)
-        if edit.target is None or edit.target == cls._target(edit.owner):
-            return (None if action is None
-                    else _fcurve_container(action, edit.owner))
+        if edit.target is None:
+            return None
         action, handle = edit.target
         for slot in action.slots:
             if slot.handle == handle:
-                from bpy_extras import anim_utils
                 bag = anim_utils.action_get_channelbag_for_slot(action, slot)
                 return bag.fcurves if bag else None
         return None
 
     # -- where it is written ---------------------------------------------- #
 
-    def _open(self, edit):
-        """The F-Curves to key the overlay in, or None.
+    def start(self):
+        self._places = {}
 
-        Those of the Action that animates the owner or, when there is no usable
-        Action or slot, those of a local temporary Action (D-60). That one is
-        never published. It is created once per owner, shared by all of its
-        overlays, and kept until the last of them ends."""
+    def finish(self):
+        self._places = None
+        redraw_keyframes()
+
+    def _open(self, edit):
+        """The Place to key the overlay in, or None.
+
+        That is the Action that animates the owner or, when there is no usable
+        Action or slot, a local temporary Action (D-60). That one is never
+        published. It is created once per owner, shared by all of its overlays,
+        and kept until the last of them ends."""
+        uuid = edit.key[0]
+        place = self._places.get(uuid) if self._places is not None else None
+        if place is None:
+            place = self._find_place(edit)
+            if place is None:
+                return None
+            if self._places is not None:
+                self._places[uuid] = place
+        if place.record is not None:
+            # Each overlay counts, or the Action would be deleted under the
+            # others when the first one ends (AC-F1D-07).
+            place.record["users"].add(edit.key)
+            edit.in_temp = True
+        return place
+
+    def _find_place(self, edit):
         action = self._get_action(edit.owner)
         record = self._temp_actions.get(edit.key[0])
         fcurves = None
         if action is not None:
             fcurves = _fcurve_container(action, edit.owner)
         if fcurves is None:
-            if record is None:
-                record = self._create_temp_action(edit)
+            if record is not None:
+                self._drop_temp_action(edit.key[0])
+            record = self._create_temp_action(edit)
             fcurves = _fcurve_container(record["action"], edit.owner)
         elif record is not None and action != record["action"]:
             record = None
-
-        if record is not None:
-            # Each overlay counts, or the Action would be deleted under the
-            # others when the first one ends (AC-F1D-07).
-            record["users"].add(edit.key)
-            edit.in_temp = True
-        edit.target = self._target(edit.owner)
-        return fcurves
+        return Place(self._target(edit.owner), fcurves, record)
 
     def _create_temp_action(self, edit):
         """What was there before is remembered, to give it back exactly."""
@@ -270,13 +444,15 @@ class OverlayApplier(ClientAdapter):
             return
         edit.in_temp = False
         record = self._temp_actions.get(edit.key[0])
-        if record is None:
-            return
-        record["users"].discard(edit.key)
-        if record["users"]:
-            return
-        self._temp_actions.pop(edit.key[0], None)
-        self._discard_temp_record(record, restore=True)
+        if record is not None:
+            record["users"].discard(edit.key)
+            if not record["users"]:
+                self._drop_temp_action(edit.key[0])
+
+    def _drop_temp_action(self, uuid, restore=True):
+        self._discard_temp_record(self._temp_actions.pop(uuid), restore)
+        if self._places is not None:
+            self._places.pop(uuid, None)
 
     @staticmethod
     def _discard_temp_record(record, restore):
@@ -387,20 +563,7 @@ class OverlayApplier(ClientAdapter):
         if not message.get("matrix_basis") and message.get("rotation") is None:
             return
 
-        self._move(edit, int(message.get("frame", edit.frame)))
-        self._write(edit, item, message)
-
-    def _move(self, edit, frame: int):
-        """The Host scrubbed mid-edit, or changed the Action: have the overlay
-        written there, and leave what it was in exactly as it was.
-
-        While the Action is the same its curves are kept: adding or removing
-        one has Blender build the relations of the whole scene again."""
-        if edit.target not in (None, self._target(edit.owner)):
-            self._restore(edit)
-        elif frame != edit.frame:
-            self._restore_points(edit)
-        edit.frame = frame
+        self._write(edit, item, int(message.get("frame", edit.frame)), message)
 
     def _on_end(self, key, message):
         # Record the end before anything else, including when there is no
@@ -427,11 +590,23 @@ class OverlayApplier(ClientAdapter):
 
     # -- writing ---------------------------------------------------------- #
 
-    def _write(self, edit, item, message: dict):
-        self._suppress_depsgraph(edit.owner)
-        fcurves = self._open(edit)
-        if fcurves is None:
+    def _write(self, edit, item, frame: int, message: dict):
+        """Key the message, touching only what is not already like that."""
+        shown = [frame, item.rotation_mode] + [message.get(field) for field in (
+            "location", "rotation_mode", "rotation", "scale", "matrix_basis")]
+        now = time.monotonic()
+        if (shown == edit.shown and now - edit.checked < CHECK_INTERVAL
+                and edit.target == self._target_now(edit)):
             return
+
+        if edit.target not in (None, self._target_now(edit)):
+            # The Host changed the Action
+            self._restore(edit)
+        place = self._open(edit)
+        if place is None:
+            return
+        edit.target = place.target
+        edit.shown, edit.checked, edit.frame = shown, now, frame
 
         rotation = rotation_path(item.rotation_mode)
         if not edit.mode_logged:
@@ -444,68 +619,38 @@ class OverlayApplier(ClientAdapter):
                 f"Live Sync: keying '{edit.name}' in {item.rotation_mode} "
                 f"mode -> {rotation} at frame {edit.frame}")
 
-        for channel, values in zip(("location", rotation, "scale"),
-                                   channel_values(item, message)):
-            data_path = self._path(edit.key, channel)
-            for index, value in enumerate(values):
-                fcurve = fcurves.find(data_path, index=index)
-                if fcurve is None:
-                    fcurve = _new_fcurve(fcurves, data_path, index, edit.name)
-                    edit.created_curves.append((data_path, index))
-                self._backup(edit, fcurve, data_path, index)
-                self._set_keyframe(fcurve, edit.frame, float(value))
+        self._suppress_depsgraph(edit.owner)
+        groups = channel_values(item, message)
+        if edit.rotation != rotation:
+            edit.rotation = rotation
+            edit.channels = [
+                (channel, (self._path(edit.key, channel), index))
+                for channel, values in zip(
+                    ("location", rotation, "scale"), groups)
+                for index in range(len(values))]
+        for (channel, where), value in zip(
+                edit.channels, itertools.chain(*groups)):
+            curve = place.curves.get(where)
+            if curve is None:
+                curve = place.curves[where] = _new_fcurve(
+                    place.fcurves, *where, edit.name)
+                edit.created.setdefault(
+                    where, getattr(item, channel)[where[1]])
+            key = edit.keys.get(where)
+            if key is None:
+                key = edit.keys[where] = TemporaryKey()
+            key.put(curve, frame, float(value))
+        place.target[0].update_tag()
 
-        current = self._get_action(edit.owner)
-        if current is not None:
-            current.update_tag()
-
-    @staticmethod
-    def _set_keyframe(fcurve, frame: int, value: float):
-        """Insert or update the single temporary keyframe for this channel.
-
-        Uses the FAST path and reuses an existing point rather than recreating
-        it, so a dragged transform stays cheap at 60 updates per second.
-        """
-        point = _find_point(fcurve, frame)
-        if point is not None:
-            point.co.y = value
-            point.handle_left.y = value
-            point.handle_right.y = value
-            fcurve.update()
-            return
-
-        fcurve.keyframe_points.insert(frame, value, options={"FAST"})
-        fcurve.update()
-
-    @staticmethod
-    def _backup(edit, fcurve, data_path: str, index: int) -> dict:
-        """Snapshot the channel's state at the target frame, once.
-
-        Only plain values are stored. Keyframe and F-Curve wrappers go stale as
-        soon as the collection is rebuilt, so restoring re-resolves both.
-        """
-        backup_key = (data_path, index)
-        if backup_key in edit.backups:
-            return edit.backups[backup_key]
-
-        existing = _find_point(fcurve, edit.frame)
-        backup = {
-            "data_path": data_path,
-            "array_index": index,
-            "frame": float(edit.frame),
-            "created": existing is None,
-            "co": tuple(existing.co) if existing else None,
-            "handle_left": tuple(existing.handle_left) if existing else None,
-            "handle_right": tuple(existing.handle_right) if existing else None,
-        }
-        edit.backups[backup_key] = backup
-        return backup
+    def _target_now(self, edit):
+        """What animates the owner, read once for all that arrives together."""
+        place = self._places.get(edit.key[0]) if self._places else None
+        return place.target if place else self._target(edit.owner)
 
     # -- restoring -------------------------------------------------------- #
 
-    def _restore_points(self, edit):
-        """Put the keyframes back as they were before the overlay, and return
-        the F-Curves that held it, if they are still there."""
+    def _restore(self, edit):
+        """Put the viewer's animation back exactly as it was before the overlay."""
         try:
             fcurves = self._written_fcurves(edit)
         except ReferenceError:
@@ -513,50 +658,46 @@ class OverlayApplier(ClientAdapter):
 
         if fcurves is not None:
             self._suppress_depsgraph(edit.owner)
-
-            for backup in list(edit.backups.values()):
-                fcurve = fcurves.find(
-                    backup["data_path"], index=backup["array_index"]
-                )
-                if fcurve is None:
-                    # The Action was rebuilt underneath us (repository apply);
-                    # there is nothing left of ours to undo.
+            place = (self._places or {}).get(edit.key[0])
+            find = (place.curves.get if place and place.target == edit.target
+                    else lambda key: fcurves.find(key[0], index=key[1]))
+            for channel, key in edit.keys.items():
+                curve = find(channel)
+                if curve is None:
+                    # The Action was rebuilt underneath us; there is nothing
+                    # left of ours to undo.
                     continue
-
-                point = _find_point(fcurve, backup["frame"])
-                if point is None:
-                    continue
-
-                try:
-                    if backup["created"]:
-                        # A point we inserted: drop it so no orphan survives.
-                        fcurve.keyframe_points.remove(point)
-                    else:
-                        point.co = backup["co"]
-                        point.handle_left = backup["handle_left"]
-                        point.handle_right = backup["handle_right"]
-                    fcurve.update()
-                except (ReferenceError, RuntimeError, TypeError):
-                    continue
-
-        edit.backups.clear()
-        return fcurves
-
-    def _restore(self, edit):
-        """Put the viewer's animation back exactly as it was before the overlay."""
-        fcurves = self._restore_points(edit)
-        if fcurves is not None:
-            for data_path, array_index in list(edit.created_curves):
-                try:
-                    fcurve = fcurves.find(data_path, index=array_index)
-                    if fcurve is not None and not len(fcurve.keyframe_points):
-                        fcurves.remove(fcurve)
-                except (ReferenceError, RuntimeError, TypeError):
-                    continue
-
-        edit.created_curves.clear()
-        edit.target = None
+                key.take_out(curve)
+                if channel in edit.created and not len(curve.keyframe_points):
+                    fcurves.remove(curve)
+                    if place:
+                        place.curves.pop(channel, None)
+            edit.target[0].update_tag()
+        self._give_back(edit)
         self._release_temp_action(edit)
+        self._forget(edit)
+        edit.created.clear()
+
+    def _give_back(self, edit):
+        """Without a curve, a property stays where the overlay left it. If the
+        Host has keyed it meanwhile, its keyframes say where it goes."""
+        if not edit.created:
+            return
+        try:
+            action = self._get_action(edit.owner)
+            fcurves = _fcurve_container(action, edit.owner) if action else None
+            for (path, index), value in edit.created.items():
+                if not fcurves or fcurves.find(path, index=index) is None:
+                    edit.owner.path_resolve(path)[index] = value
+        except (ReferenceError, ValueError):
+            pass
+
+    @staticmethod
+    def _forget(edit):
+        """Its keyframes are not there any more, but what is without a curve
+        still has to be given back."""
+        edit.keys.clear()
+        edit.target = edit.shown = None
 
     # -- teardown --------------------------------------------------------- #
 
@@ -566,9 +707,8 @@ class OverlayApplier(ClientAdapter):
         self._edits.clear()
         # D-60: any temporary Action left without a live overlay is removed
         # and the owner's previous Action/slot restored.
-        for record in list(self._temp_actions.values()):
-            self._discard_temp_record(record, restore=True)
-        self._temp_actions.clear()
+        for uuid in list(self._temp_actions):
+            self._drop_temp_action(uuid)
         self._owners.clear()
         self.state = IDLE
 
@@ -584,7 +724,7 @@ class OverlayApplier(ClientAdapter):
                     (edit.owner.path_resolve(curve.data_path),
                      curve.array_index, curve.evaluate(frame))
                     for curve in fcurves
-                    if (curve.data_path, curve.array_index) in edit.backups]
+                    if (curve.data_path, curve.array_index) in edit.keys]
             except (ReferenceError, ValueError):
                 continue
             if all(abs(value[index] - keyed) < MATRIX_EPSILON
@@ -593,54 +733,63 @@ class OverlayApplier(ClientAdapter):
         return keys
 
     def invalidate_overlays(self, reason: str, actions=None):
-        """Drop overlays WITHOUT restoring them: those written into one of the
-        given Actions (a set of uuids), or all of them.
+        """Forget the keyframes of the overlays WITHOUT removing them: those
+        written into one of the given Actions (a set of uuids), or all of them.
 
         BlAction.load removes all of an Action's slots and rebuilds them, so the
-        moment an apply lands, every fcurve wrapper and backed-up value an
-        overlay holds is dead. Restoring afterwards writes stale values into the
-        freshly applied curves: that is how a keyframe the Host had just
-        confirmed vanished on the viewer, and how the bone could lose all of
-        them. cleanup() is wrong here precisely because it restores.
+        moment an apply lands, every backed-up value an overlay holds is dead.
+        Restoring afterwards writes stale values into the freshly applied
+        curves: that is how a keyframe the Host had just confirmed vanished on
+        the viewer, and how the bone could lose all of them. cleanup() is wrong
+        here precisely because it restores.
 
-        Nothing is lost by dropping: the Host re-sends the pose within one
-        heartbeat, so the overlay is rebuilt from live data in a fraction of a
-        second.
+        Nothing is lost by dropping: the Host re-sends the transforms within
+        one heartbeat, so the overlay is rebuilt from live data in a fraction
+        of a second.
 
-        The overlays written into other Actions are kept. Their keyframes are
-        still there, and only the overlay knows how to remove them.
+        The overlays written elsewhere are kept, also those in a temporary
+        Action (AC-F5C-30). Their keyframes are still there, and only the
+        overlay knows how to remove them.
         """
-        # D-60: temporary Actions are dropped without restoring the previous
-        # Action/slot: the durable apply has already replaced the animation,
-        # so restoring stale values over it would undo the Host's keyframe.
-        for record in list(self._temp_actions.values()):
-            self._discard_temp_record(record, restore=False)
-        self._temp_actions.clear()
-
-        dropped = [key for key, edit in self._edits.items()
+        dropped = [edit for edit in self._edits.values()
                    if actions is None or self._written_in(edit, actions)]
-        if not dropped:
-            return
-        logging.info(
-            f"Live Sync: dropping {len(dropped)} overlay(s) without "
-            f"restoring them: {reason}")
-        for key in dropped:
-            del self._edits[key]
-        self._owners.clear()
-        if not self._edits:
+        for edit in dropped:
+            self._forget(edit)
+        if actions is None:
+            for uuid in list(self._temp_actions):
+                self._drop_temp_action(uuid, restore=False)
+            for edit in dropped:
+                self._give_back(edit)
+            self._edits.clear()
+            self._owners.clear()
             self._ended.clear()
             self.state = IDLE
+        if dropped:
+            logging.info(
+                f"Live Sync: dropping {len(dropped)} overlay(s) without "
+                f"restoring them: {reason}")
 
     @staticmethod
     def _written_in(edit, actions) -> bool:
-        if edit.in_temp:
-            return True
         if edit.target is None:
             return False
         try:
             return edit.target[0].uuid in actions
         except ReferenceError:
             return True
+
+    def received(self, uuid: str):
+        """Its transform is the final one now: that is what has to be given
+        back, and not what there was before."""
+        for key, edit in self._edits.items():
+            if key[0] != uuid:
+                continue
+            for path, index in edit.created:
+                try:
+                    edit.created[path, index] = edit.owner.path_resolve(
+                        path)[index]
+                except (ReferenceError, ValueError):
+                    continue
 
     # -- helpers ---------------------------------------------------------- #
 
@@ -657,5 +806,3 @@ class OverlayApplier(ClientAdapter):
             return
         if uuid and uuid not in shared_data.session.applied_updates:
             shared_data.session.applied_updates.append(uuid)
-
-    redraw = staticmethod(redraw_keyframes)
