@@ -42,8 +42,9 @@ class HostPoseStreamer(SelectionStreamer):
         armature = self._active_armature()
         if armature is None:
             return {}
-        bones = bpy.context.selected_pose_bones or [
-            bone for bone in [bpy.context.active_pose_bone] if bone]
+        # Not the active one if it is not selected: Blender keeps it active when
+        # everything is deselected.
+        bones = bpy.context.selected_pose_bones or ()
         return {(armature.uuid, bone.name): (armature.name, bone)
                 for bone in bones}
 

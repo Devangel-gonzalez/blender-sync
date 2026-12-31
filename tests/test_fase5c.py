@@ -563,6 +563,114 @@ def close_frames(bpy):
     purge(bpy)
 
 
+def dragged_away(bpy):
+    """A temporary keyframe that the Client drags to another frame."""
+    section("P5c-02c: arrastrar el keyframe temporal en el Cliente")
+    from multi_user.bl_types import bl_action
+    overlay = live("overlay")
+
+    def drag(obj, frame, to, up=0):
+        for curve in curves_of(obj):
+            for point in curve.keyframe_points:
+                if abs(point.co.x - frame) < .1:
+                    point.co_ui = (to, point.co.y + up)
+            curve.update()
+
+    def frames(obj):
+        return {round(point.co.x, 2) for curve in curves_of(obj)
+                for point in curve.keyframe_points}
+
+    def host_has(obj):
+        action = obj.animation_data.action
+        action.uuid = "del Host"
+        node = mock.Mock(data=bl_action.BlAction.dump(action), instance=None)
+        nodes = {"del Host": node}
+        return mock.patch.object(
+            overlay, "session", mock.Mock(repository=mock.Mock(graph=nodes)))
+
+    for name, frame, to, up in (("a un sitio libre", 17, 12, 0),
+                                ("y a otro valor", 17, 12, 3),
+                                ("encima de otro keyframe", 17, 1, 0),
+                                ("desde encima de otro", 40, 30, 0)):
+        purge(bpy)
+        obj = empty(bpy, "cosa", 1, 40)
+        before = exact(obj)
+        client = live_client("object_transform")
+        with host_has(obj):
+            client.apply(object_message("start", frame=frame))
+            client.apply(object_message("update", frame=frame))
+            for _ in range(2):
+                drag(obj, frame, to, up)
+                next(iter(client._edits.values())).checked -= 2
+                client.apply(object_message("update", frame=frame))
+            check(frames(obj) == {1, 40, frame}, f"{name}: solo queda el del Host")
+            drag(obj, frame, to, up)
+            client.apply(object_message("end", frame=frame))
+        check(near(exact(obj), before), f"{name}: al deseleccionar, como estaba")
+
+    purge(bpy)
+    obj = empty(bpy, "cosa")
+    client = live_client("object_transform")
+    client.apply(object_message("start", frame=17))
+    client.apply(object_message("update", frame=17))
+    drag(obj, 17, 12)
+    next(iter(client._edits.values())).checked -= 2
+    client.apply(object_message("update", frame=17))
+    check(frames(obj) == {17}, "sin Action, tampoco queda copia")
+    client.apply(object_message("end"))
+    check(not bpy.data.actions, "y al deseleccionar no queda nada")
+    purge(bpy)
+
+
+def nodes_with_default_names(bpy):
+    """A node is created with a default name, and then given its own."""
+    section("P5c-02c: la animacion de un material sigue en su nodo")
+    from multi_user.bl_types import bl_material
+    from multi_user.bl_types.bl_action import iter_action_fcurves
+
+    purge(bpy)
+    material = bpy.data.materials.new("m")
+    material.use_nodes = True
+    tree = material.node_tree
+    tree.nodes.clear()
+    second = tree.nodes.new("ShaderNodeMixShader")
+    default = second.name
+    second.name = default + ".002"
+    tree.nodes.new("ShaderNodeMixShader").inputs[0].keyframe_insert(
+        "default_value", frame=1)
+    action = tree.animation_data.action
+    before = [curve.data_path for curve in iter_action_fcurves(action)]
+    data = bl_material.dump_node_tree(tree)
+    tree.nodes[default].inputs[0].default_value = .9
+    bl_material.load_node_tree(data, tree)
+    check([curve.data_path for curve in iter_action_fcurves(action)] == before
+          and default in before[0] and ".002" not in before[0],
+          "al recargarlo no cambia de nodo")
+    bpy.data.materials.remove(material)
+    purge(bpy)
+
+
+def nothing_selected(bpy):
+    """Blender keeps a bone active when all are deselected."""
+    section("P5c-02c: deseleccionar los huesos en Modo Pose")
+    purge(bpy)
+    obj = rig(bpy, "cosa", 1)
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.mode_set(mode='POSE')
+    bones = obj.pose.bones
+    obj.data.bones.active = obj.data.bones["uno"]
+    for bone in bones:
+        bone.select = bone.name == "uno"
+    streamer = live("pose").HostPoseStreamer()
+    check([key[1] for key in streamer._selected()] == ["uno"],
+          "se envia el hueso seleccionado")
+    bones["uno"].select = False
+    check(obj.data.bones.active and not streamer._selected(),
+          "y ninguno al deseleccionar, aunque siga activo")
+    bpy.ops.object.mode_set(mode='OBJECT')
+    purge(bpy)
+
+
 def without_action(bpy):
     section("P5c-02: sin Action vuelve a su sitio (AC-F5C-29)")
     view = bpy.context.view_layer
@@ -811,6 +919,8 @@ def main():
 
     for test in (types_apart, type_by_registering, same_messages, one_place,
                  exact_curves, less_work, close_frames, without_action,
+                 dragged_away, nodes_with_default_names,
+                 nothing_selected,
                  incoming_action, dragging_waits, applying_rests,
                  elastic_period, odd_names):
         try:

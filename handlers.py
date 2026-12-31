@@ -403,7 +403,8 @@ def publish(datablocks, distant_uuids=()):
                 # ==========================================
                 # FILTRO SELECTIVO POR TIPO DE DATABLOCK
                 # ==========================================
-                if streaming:
+                # A pose is not final (SRS 5.4), also with no bone selected.
+                if streaming or getattr(original_obj, 'pose', None):
                     # Durante streaming activo:
                     # - BLOQUEAR commits de Armaduras y Objects (rendimiento)
                     # - PERMITIR commits de Actions (keyframes)

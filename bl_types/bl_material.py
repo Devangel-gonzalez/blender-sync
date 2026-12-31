@@ -363,20 +363,21 @@ def load_node_tree(node_tree_data: dict, target_node_tree: bpy.types.ShaderNodeT
         return
 
     # TODO: load only required nodes
+    # Renaming a node, as is done after creating it, renames it in the Action.
     with action_aside(target_node_tree):
         target_node_tree.nodes.clear()
 
-    if 'interface' in node_tree_data:
-        load_interface(target_node_tree, node_tree_data['interface'])
+        if 'interface' in node_tree_data:
+            load_interface(target_node_tree, node_tree_data['interface'])
 
-    # Load nodes
-    for name, node_data in node_tree_data["nodes"].items():
-        try:
-            load_node(node_data, target_node_tree)
-        except RuntimeError as e:
-            # A type of node that this version of Blender does not have.
-            logging.error(f"Node tree '{target_node_tree.name}': "
-                          f"no node '{name}' ({e})")
+        # Load nodes
+        for name, node_data in node_tree_data["nodes"].items():
+            try:
+                load_node(node_data, target_node_tree)
+            except RuntimeError as e:
+                # A type of node that this version of Blender does not have.
+                logging.error(f"Node tree '{target_node_tree.name}': "
+                              f"no node '{name}' ({e})")
 
     for node_id, node_data in node_tree_data["nodes"].items():
         target_node = target_node_tree.nodes.get(node_id, None)

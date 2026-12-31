@@ -32,6 +32,7 @@ from bpy_extras import anim_utils
 from replication.interface import session
 
 from .. import interaction_registry, shared_data
+from ..bl_types.bl_action import load_fcurve
 from .adapter import IDLE, INTERACTING, RESOLVING, ClientAdapter
 from .transform import MATRIX_EPSILON, channel_values, rotation_path
 
@@ -102,6 +103,43 @@ def _new_fcurve(fcurves, data_path: str, index: int, group: str):
     return fcurves.new(data_path, index=index, group_name=group)
 
 
+def _in_host(action, curve):
+    """The curve as the Host has it: its data, None if the Host has no such
+    curve, or False if that is not known."""
+    if action.name.startswith("TL_") and not action.uuid:
+        return None
+    node = (session.repository.graph.get(action.uuid)
+            if session.repository else None)
+    if node is None or not node.data:
+        return False
+    same = {}
+    for slot in action.slots:
+        name = (slot.target_id_type, slot.name_display)
+        same[name] = same.get(name, -1) + 1
+        bag = anim_utils.action_get_channelbag_for_slot(action, slot)
+        if bag is None or bag.fcurves.find(
+                curve.data_path, index=curve.array_index) != curve:
+            continue
+        slots = [data for data in node.data["slots"].values()
+                 if (data["target_id_type"], data["name_display"]) == name]
+        if same[name] >= len(slots):
+            return False
+        return next(
+            (data for data in slots[same[name]]["fcurves"]
+             if data["data_path"] == curve.data_path
+             and data["dumped_array_index"] == curve.array_index), None)
+    return False
+
+
+def as_in_host(curve):
+    """Undo what was done to the curve in this Client."""
+    data = _in_host(curve.id_data, curve)
+    if data:
+        load_fcurve(data, curve)
+    elif data is None:
+        curve.keyframe_points.clear()
+
+
 def redraw_keyframes():
     """Blender does not redraw these editors when a script moves a keyframe."""
     for window in bpy.context.window_manager.windows:
@@ -140,7 +178,7 @@ class TemporaryKey:
         """Have the keyframe there, moving it if that is enough: inserting and
         removing one takes longer."""
         points = curve.keyframe_points
-        point = self._point(points)
+        point = self._point(curve)
         if point is not None and self.frame == frame and value == self.value:
             return
         if point is not None and self.frame != frame and not (
@@ -164,10 +202,14 @@ class TemporaryKey:
         if is_new or not self.alone:
             curve.update()
 
-    def _point(self, points):
-        """The keyframe, or None if it is not there any more."""
+    def _point(self, curve):
+        """The keyframe, or None if it is not there any more.
+
+        Then it has been dragged away in this Client: which one it is now can't
+        be told, and it may have replaced one of the Host."""
         if self.frame is None:
             return None
+        points = curve.keyframe_points
         try:
             point = points[self.index]
             if abs(point.co.x - self.frame) <= SAME_FRAME:
@@ -177,6 +219,7 @@ class TemporaryKey:
         self.index = _index_at(points, self.frame)
         if self.index is None:
             self.frame, self.index = None, 0
+            as_in_host(curve)
             return None
         return points[self.index]
 
@@ -207,7 +250,7 @@ class TemporaryKey:
     def take_out(self, curve):
         """Leave the curve as it was before."""
         points = curve.keyframe_points
-        point = self._point(points)
+        point = self._point(curve)
         if point is not None:
             self._remove(points, point)
             curve.update()
