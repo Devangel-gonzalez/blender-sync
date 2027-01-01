@@ -62,7 +62,7 @@ from pathlib import Path
 
 DIST_NAME = "true-level-replication"
 IMPORT_NAME = "replication"
-DEFAULT_VERSION = "0.10.4"
+DEFAULT_VERSION = "0.10.5"
 WHEEL_TAG = "py3-none-any"
 # Fixed timestamp for reproducible local review builds.
 ZIP_DATE_TIME = (2026, 11, 28, 0, 0, 0)

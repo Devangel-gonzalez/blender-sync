@@ -3,7 +3,7 @@
 #### Wheel → rebuild de dev + swap
 
 - `python tools/build_replication_fork.py --builder build --output dist/dev`
-- `copy dist\dev\true_level_replication-0.10.4-py3-none-any.whl wheels\`  
+- `copy dist\dev\true_level_replication-0.10.5-py3-none-any.whl wheels\`  
   **Reconstruye el wheel de desarrollo. Después, copy sustituye ese wheel dentro de wheels/. No reconstruye automáticamente el ZIP de la extensión.**
 
 #### Aplicar parches

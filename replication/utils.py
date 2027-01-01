@@ -16,6 +16,7 @@
 # ##### END GPL LICENSE BLOCK #####
 
 
+import os
 import time
 from .constants import ADDED, COMMITED, PUSHED, FETCHED, UP, MODIFIED, ERROR
 
@@ -23,6 +24,18 @@ from .constants import ADDED, COMMITED, PUSHED, FETCHED, UP, MODIFIED, ERROR
 def current_milli_time():
     """Retrieve current time in millisecond"""
     return int(round(time.time() * 1000))
+
+
+def end_with_owner():
+    """Wait for the process that started this one to end, and end with it.
+
+    That process keeps the other end of our stdin open (Popen(stdin=PIPE)) and
+    writes nothing in it. When it ends, also if it crashes, the system closes
+    it, and the read comes back empty.
+    """
+    while os.read(0, 1024):
+        pass
+    os._exit(0)  # nothing to save, and no thread can hold it back
 
 
 def get_state_str(state):

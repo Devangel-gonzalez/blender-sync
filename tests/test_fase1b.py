@@ -139,7 +139,7 @@ def test_schema():
     )
 
     live = {e["kind"]: e for e in schema.LIVE_INTERACTION_ENTRIES}
-    check(set(live) == {"pose", "object_transform"}, "AC-F1B-17: kinds R1 declarados")
+    check(set(live) == {"pose", "object_transform", "action_keys"}, "AC-F1B-17: kinds R1 declarados")
     check(live["pose"]["status"] == "active", "pose declarado active")
     check(
         live["object_transform"]["status"] == "active",
@@ -533,7 +533,7 @@ def test_lease_plumbing():
     iface_src = (ADDON_SRC / "replication" / "interface.py").read_text(encoding="utf-8")
     server_src = (ADDON_SRC / "replication" / "server.py").read_text(encoding="utf-8")
     check("secrets.token_urlsafe" in iface_src, "Session.host genera lease con secrets")
-    check('"--host-lease"' in iface_src and '"--host-lease"' in server_src, "--host-lease viaja al subprocess y existe en el CLI")
+    check('"--host-lease=' in iface_src and '"--host-lease"' in server_src, "--host-lease viaja al subprocess y existe en el CLI")
     check("hmac.compare_digest" in server_src, "comparación de lease en tiempo constante")
     check('"HOST_LEASE"' in iface_src and '"HOST_LEASE"' in server_src, "HOST_LEASE en Auth.data y en el dispatch de Auth")
 
@@ -576,8 +576,10 @@ def test_lease_plumbing():
     check(len(popen_calls) == 2, "Session.host lanza el subprocess del servidor")
     leases = []
     for args in popen_calls:
-        check("--host-lease" in args, "Popen incluye --host-lease")
-        leases.append(args[args.index("--host-lease") + 1])
+        # P5c-05: option and value in one argument, a lease can start with "-".
+        lease = [arg.partition("=")[2] for arg in args if arg.startswith("--host-lease=")]
+        check(len(lease) == 1, "Popen incluye --host-lease")
+        leases.append(lease[0])
     check(leases[0] and leases[1] and leases[0] != leases[1], "lease aleatorio y distinto por sesión")
     check(captured.get("host_lease") == leases[1], "el mismo lease llega a connect()")
 

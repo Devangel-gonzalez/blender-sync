@@ -38,7 +38,9 @@ and all framed read/write lives in _Connection, so a future non-TCP transport
 """
 
 import collections
+import errno
 import logging
+import os
 import queue
 import selectors
 import socket
@@ -68,6 +70,10 @@ class NetworkError(Exception):
 
 class HandshakeError(NetworkError):
     """Raised when a peer's connect handshake is invalid, oversized or times out"""
+
+
+class PortError(NetworkError):
+    """Raised when a server would not be able to open its port"""
 
 
 def encode_message(chunks) -> bytes:
@@ -150,12 +156,47 @@ def _tcp_connect(address, port, timeout=None) -> socket.socket:
     return sock
 
 
-def _tcp_bind(address, port, backlog=DEFAULT_BACKLOG) -> socket.socket:
+def _bound_socket(address, port) -> socket.socket:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((address, port))
+    try:
+        # This option lets a server open the port of another one that has just
+        # ended. Windows allows that anyway, and there the option also lets two
+        # live servers share the port: each connection could go to either.
+        if os.name != 'nt':
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((address, port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
+def _tcp_bind(address, port, backlog=DEFAULT_BACKLOG) -> socket.socket:
+    sock = _bound_socket(address, port)
     sock.listen(backlog)
     return sock
+
+
+def check_port(port):
+    """Raise PortError if a server could not open ``port`` now.
+
+    The loopback address is tested apart: in Windows, a program that listens
+    only there does not stop our server, but it takes the connections of the
+    Host to it. This only binds, it does not listen: in Windows, listening is
+    what brings up the firewall prompt.
+    """
+    for address in ('0.0.0.0', '127.0.0.1'):
+        try:
+            _bound_socket(address, port).close()
+        except OSError as e:
+            if e.errno == errno.EADDRINUSE:
+                reason = ("is already in use by another session or program. "
+                          "Close it or choose another port")
+            elif address == '0.0.0.0':  # the one that the server opens
+                reason = f"cannot be used ({e.strerror})"
+            else:
+                continue
+            raise PortError(f"Port {port} {reason}") from e
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -294,8 +335,16 @@ class Poller:
         self._pending = []
 
     def register(self, transport):
+        self._forget_closed()
         if not self._try_register(transport):
             self._pending.append(transport)
+
+    def _forget_closed(self):
+        """send() can be the first to notice that the other side has gone. The
+        socket is closed then, and to wait for it, or for a new one that gets
+        its number, would raise an error in the thread that polls."""
+        for transport in [t for t in self._masks if t.closed]:
+            self.unregister(transport)
 
     def _try_register(self, transport):
         try:
@@ -321,6 +370,7 @@ class Poller:
         read activity this pass (mirrors the old `dict(zmq_poller.poll())` +
         `X in socks` idiom)."""
         timeout = None if timeout_ms is None else timeout_ms / 1000.0
+        self._forget_closed()
 
         if self._pending:
             still_pending = []

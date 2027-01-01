@@ -21,19 +21,34 @@ instead of being created at each frame, gives back what had no Action, keeps
 out of an incoming Action that is not its own, and waits while the user of the
 Client drags keyframes. The period of the Elastic easing travels.
 
+P5c-05 (M-45, M-52, M-53): sessions with the real processes of the server and
+of the heartbeat. The Host starts whatever its lease and its password begin
+with, also many times in a row; it says at once why it could not; and a session
+does not close because the heartbeat was woken up too early. If Blender
+crashes, its processes end with it and the others go on.
+
 Look for the final `RESULT: PASS` line.
 """
 
+import errno
 import importlib
 import inspect
 import json
+import logging
 import math
+import os
 import queue
+import selectors
 import shutil
+import socket
+import string
+import subprocess
 import sys
 import tempfile
 import time
 import traceback
+import uuid
+import zipfile
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest import mock
@@ -57,6 +72,11 @@ def check(condition, label):
 
 def section(title):
     print(f"\n=== {title} ===")
+
+
+def with_detail(label, detail):
+    """The label of a check, and what to look at if there is something."""
+    return f"{label}: {detail}" if detail else label
 
 
 def live(name):
@@ -154,6 +174,588 @@ class Wire:
     def broadcast(self, message):
         self.sent.append(message)
         self.engine.receiver.inbox.put(json.loads(json.dumps(message)))
+
+
+# --------------------------------------------------------------------------- #
+# P5c-05: real sessions
+# --------------------------------------------------------------------------- #
+
+FIRST_CHARACTERS = string.ascii_letters + string.digits + "-_"
+ODD_PASSWORDS = ("-abc", "--attached", "--", "-p", "-h", "--host-lease=otra",
+                 "=abc", "dos palabras", '-a "b c" \\', "contraseña", "-", "")
+
+
+class Processes:
+    """Runs the server and the heartbeat from a folder, as once installed.
+
+    The tests take the package from inside the wheel, and a process cannot be
+    started from there.
+    """
+
+    def __init__(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="mu_f5c_wheel_"))
+        for wheel in sorted((ADDON_SRC / "wheels").glob("*.whl")):
+            with zipfile.ZipFile(wheel) as package:
+                package.extractall(self.folder)
+        self.server = str(self.folder / "replication" / "server.py")
+        self.heartbeat = str(self.folder / "replication" / "ttl.py")
+
+    def __enter__(self):
+        from replication import interface
+        self.patches = (
+            mock.patch.object(interface, "SERVER_SCRIPT_PATH", self.server),
+            mock.patch.object(interface, "TTL_SCRIPT_PATH", self.heartbeat))
+        for patch in self.patches:
+            patch.start()
+        return self
+
+    def __exit__(self, *_error):
+        for patch in self.patches:
+            patch.stop()
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+class Peer:
+    """A session of one user. Without timers: it only listens when told to.
+
+    The Host publishes a scene of its own: what is published gets a uuid, and
+    the rest of the tests need the one that is open as it was.
+    """
+
+    def __init__(self, bpy, name="host"):
+        from replication.interface import Session
+        self.bpy = bpy
+        self.name = name
+        self.folder = Path(tempfile.mkdtemp(prefix="mu_f5c_log_"))
+        self.scene = bpy.data.scenes.new(f"sesion de {name}")
+        self.session = Session()
+        self.session.register("on_connection")(self._connected)
+        self.session.register("on_exit")(self._ended)
+        self.connected, self.reason = False, None
+
+    def _connected(self):
+        self.connected = True
+
+    def _ended(self, reason):
+        self.reason = reason
+
+    def _open(self, port, password, nodes):
+        from multi_user.bl_types import get_data_translation_protocol
+        from replication import porcelain
+        from replication.repository import Repository
+        self.connected, self.reason = False, None
+        self.repository = Repository(
+            rdp=get_data_translation_protocol(), username=self.name)
+        for datablock in nodes:
+            porcelain.add(self.repository, datablock)
+        porcelain.remote_add(self.repository, "origin", "127.0.0.1", port,
+                             server_password=password)
+
+    def host(self, port, password="", folder=None):
+        self._open(port, password, [self.scene])
+        self.session.host(
+            repository=self.repository, timeout=5000, server_password=password,
+            cache_directory=str(folder or self.folder),
+            server_log_level="WARNING",
+            subprocess_python_args=self.bpy.app.python_args)
+
+    def join(self, port, password=""):
+        self._open(port, password, [])
+        self.session.connect(
+            repository=self.repository, timeout=5000, server_password=password,
+            subprocess_python_args=self.bpy.app.python_args)
+
+    def listen(self, seconds, until=lambda: False):
+        """Seconds that it took to end, to meet the condition or to give up."""
+        start = time.monotonic()
+        while time.monotonic() - start < seconds and self.reason is None:
+            self.session.listen()
+            if until():
+                break
+            time.sleep(0.001)
+        return time.monotonic() - start
+
+    def start(self, seconds=20):
+        """Listens until the session is open. Whether it got there."""
+        self.listen(seconds, lambda: self.connected)
+        return self.connected and self.reason is None
+
+    def close(self):
+        from replication.constants import STATE_INITIAL
+        if self.session.state != STATE_INITIAL:
+            self.session.disconnect(reason="user")
+
+    def delete(self):
+        self.close()
+        self.bpy.data.scenes.remove(self.scene)
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def free_port():
+    """Out of the ports that the system gives to outgoing connections: to try
+    one of those before the server is there can end up connected to itself."""
+    for port in range(21500, 22500):
+        with socket.socket() as probe:
+            try:
+                probe.bind(("0.0.0.0", port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError("no free port")
+
+
+def server_reads(host_args):
+    """What the real server understands of the command line of the Host, as
+    (password, lease), or None if it rejects it."""
+    from replication import server
+    read = []
+
+    def shell(server_password, host_lease, **_options):
+        read.append((server_password, host_lease))
+        return mock.Mock()
+
+    logger = logging.getLogger()
+    handlers, level = list(logger.handlers), logger.level
+    options = host_args[host_args.index(server_script()) + 1:]
+    try:
+        with mock.patch.object(sys, "argv", ["server.py", *options]), \
+                mock.patch.object(server, "ServerShell", shell), \
+                mock.patch.object(server, "end_with_owner"), \
+                mock.patch.object(sys, "stderr", None):
+            server.cli()
+    except SystemExit:
+        return None
+    finally:
+        for handler in logger.handlers[:]:
+            if handler not in handlers:
+                logger.removeHandler(handler)
+                handler.close()
+        logger.setLevel(level)
+    return read[0]
+
+
+def server_script():
+    from replication import interface
+    return interface.SERVER_SCRIPT_PATH
+
+
+def any_lease_and_password(bpy):
+    section("P5c-05 · Cualquier clave de sesion y cualquier contraseña (AC-F5C-17)")
+    from replication import interface
+
+    remote = SimpleNamespace(address="127.0.0.1", port=free_port(), uuid=uuid.uuid4(),
+                             command=mock.Mock(), data=mock.Mock())
+    repository = SimpleNamespace(username="host", rdp=None, push=mock.Mock(),
+                                 remotes={"origin": remote})
+    folder = tempfile.mkdtemp(prefix="mu_f5c_log_")
+
+    def arrives(lease, password):
+        launched = []
+
+        def launch(args, **_options):
+            launched.append(args)
+            return mock.Mock()
+
+        with mock.patch.object(interface.secrets, "token_urlsafe", lambda _n: lease), \
+                mock.patch.object(interface.subprocess, "Popen", launch):
+            interface.Session().host(
+                repository=repository, server_password=password,
+                cache_directory=folder)
+        return server_reads(launched[0]) == (password, lease)
+
+    check(len(set(FIRST_CHARACTERS)) == 64,
+          "la clave de sesion puede empezar por 64 caracteres")
+    lost = [first for first in FIRST_CHARACTERS
+            if not arrives(first + "x" * 42, "")]
+    check(not lost, with_detail("la clave llega al servidor con los 64", lost))
+    lost = [first for first in FIRST_CHARACTERS
+            if not arrives("x" * 43, first + "abc")]
+    check(not lost, with_detail("y la contraseña tambien", lost))
+    lost = [password for password in ODD_PASSWORDS
+            if not arrives("-" * 43, password)]
+    check(not lost, with_detail(
+        "y las contraseñas raras, con una clave que es todo guiones", lost))
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def twenty_starts(bpy):
+    section("P5c-05 · 20 arranques seguidos, en el mismo puerto (AC-F5C-17 y 26)")
+    from replication import interface
+    real_token = interface.secrets.token_urlsafe
+    failed, times = [], []
+    port = free_port()
+    with Processes():
+        host = Peer(bpy)
+        for number in range(20):
+            password = ODD_PASSWORDS[number % len(ODD_PASSWORDS)]
+
+            def lease(size):  # half of them, with the character that failed
+                token = real_token(size)
+                return token if number % 2 else "-" + token[1:]
+
+            started = time.monotonic()
+            with mock.patch.object(interface.secrets, "token_urlsafe", lease):
+                host.host(port, password)
+            if host.start():
+                times.append(time.monotonic() - started)
+                host.listen(0.3)  # and it stays open
+            if host.reason is not None or not host.connected:
+                failed.append((number, password, host.reason))
+            host.close()
+        host.delete()
+    check(not failed, with_detail("20 de 20, sin pausa entre uno y otro", failed))
+    slowest = max(times, default=0)
+    check(slowest < 5, f"el mas lento tardo {slowest:.1f} s")
+
+
+def other_python_settings(bpy):
+    section("P5c-05 · Con los ajustes de Python de otros programas (AC-F5C-26)")
+    with Processes(), mock.patch.dict(os.environ, PYTHONHOME="no-existe"):
+        host = Peer(bpy)
+        host.host(free_port())
+        host.start()
+        host.listen(0.5)
+        check(host.connected and host.reason is None,
+              with_detail("la sesion se abre y sigue abierta", host.reason))
+        host.delete()
+
+
+def server_that_does_not_start(bpy):
+    section("P5c-05 · Si el servidor no arranca, el Host lo dice enseguida (AC-F5C-26)")
+    from replication.constants import STATE_INITIAL
+    port, other_port = free_port(), free_port() + 1000
+    with Processes():
+        host, other = Peer(bpy), Peer(bpy, "otro")
+        # It cannot open its log in a folder that does not exist.
+        host.host(port, folder=host.folder / "no" / "existe")
+        seconds = host.listen(20)
+        check("could not start" in str(host.reason),
+              f"dice que el servidor no pudo arrancar: {host.reason}")
+        check(seconds < 4, f"en {seconds:.1f} s, sin esperar los 5")
+        check(host.session.state == STATE_INITIAL, "y la sesion queda cerrada")
+        host.host(port)
+        check(host.start(), with_detail("se puede volver a hostear", host.reason))
+        host.close()
+
+        # The same Blender then joins the session of somebody else.
+        other.host(other_port)
+        check(other.start(), with_detail("otro hostea", other.reason))
+        host.join(other_port)
+        opened = False
+        end = time.monotonic() + 20
+        while time.monotonic() < end and host.reason is None and not opened:
+            other.listen(0.01)
+            host.listen(0.01)
+            opened = host.connected
+        check(opened, with_detail(
+            "quien hosteo antes puede entrar despues como Cliente", host.reason))
+        for _turn in range(30):
+            other.listen(0.01)
+            host.listen(0.01)
+        check(host.reason is None, with_detail("y sigue dentro", host.reason))
+        other.close()
+        host.listen(20)
+        check(host.reason == "Server lost",
+              f"al cerrar el Host, el Cliente lo sabe: {host.reason}")
+        host.delete()
+        other.delete()
+
+
+def busy_port(bpy):
+    section("P5c-05 · Un puerto ocupado (AC-F5C-26)")
+    from replication import net
+    from replication.constants import STATE_ACTIVE, STATE_INITIAL
+
+    def refused(peer, port):
+        """What it says, and how long it takes."""
+        start = time.monotonic()
+        try:
+            peer.host(port)
+        except Exception as error:
+            return str(error), time.monotonic() - start
+        peer.start()
+        text = with_detail("hosteo", peer.reason)
+        peer.close()
+        return text, time.monotonic() - start
+
+    port = free_port()
+    with Processes():
+        first, second = Peer(bpy, "uno"), Peer(bpy, "dos")
+        first.host(port)
+        check(first.start(), with_detail("el primero hostea", first.reason))
+        text, seconds = refused(second, port)
+        check("in use" in text and str(port) in text,
+              f"al segundo se le dice que el puerto esta ocupado: {text}")
+        check(seconds < 2, f"en {seconds:.1f} s")
+        remote = second.repository.remotes["origin"]
+        check(second.session.state == STATE_INITIAL and second.session._server is None
+              and remote.command.closed and remote.data.closed,
+              "y no deja nada a medias")
+        first.listen(1.5)
+        check(first.session.state == STATE_ACTIVE
+              and list(first.session.online_users) == ["uno"],
+              "la sesion del primero sigue igual, con el solo")
+        first.close()
+
+        # A program that listens only for this computer.
+        with socket.create_server(("127.0.0.1", port)):
+            text, seconds = refused(second, port)
+            check("in use" in text, f"ocupado por otro programa: {text}")
+        second.host(port)
+        check(second.start(), with_detail("con el puerto libre, hostea", second.reason))
+        first.delete()
+        second.delete()
+
+    bound = net._bound_socket
+
+    def said_without(denied):
+        """What it says if the system does not let it open that address."""
+        def bind(address, port):
+            if address == denied:
+                raise PermissionError(errno.EACCES, "denegado")
+            return bound(address, port)
+
+        with mock.patch.object(net, "_bound_socket", bind):
+            try:
+                net.check_port(port)
+            except net.PortError as error:
+                return str(error)
+
+    check(said_without("0.0.0.0") == f"Port {port} cannot be used (denegado)",
+          "si el sistema no deja abrir el puerto, se dice")
+    check(said_without("127.0.0.1") is None,
+          "si solo niega la direccion local, que el servidor no abre, no")
+
+    # Only for this computer, so that Windows does not ask for permission.
+    listening = net._tcp_bind("127.0.0.1", port)
+    try:
+        net._tcp_bind("127.0.0.1", port).close()
+        shared = True
+    except OSError:
+        shared = False
+    listening.close()
+    check(not shared, "dos servidores no pueden compartir un puerto")
+
+
+def early_wake_up(bpy):
+    section("P5c-05 · El latido no da la sesion por perdida antes de tiempo (AC-F5C-26)")
+    from replication import net, ttl
+
+    class Dealer:
+        """Comes back from poll() with nothing, the given number of times."""
+        closed = False
+
+        def __init__(self, early):
+            self.early = early
+
+        def poll(self, _timeout):
+            self.early -= 1
+
+        def recv(self):
+            return [b"PING"] if self.early < 0 else None
+
+    check(ttl.next_message(Dealer(5), 5000) == [b"PING"],
+          "si se le despierta sin mensaje, sigue esperando")
+    gone = Dealer(5)
+    gone.closed = True
+    check(ttl.next_message(gone, 5000) is None, "si la conexion se cierra, no")
+
+    ping = net.encode_message([b"PING"])
+    pong = net.encode_message([b"PONG"])
+
+    def heartbeat(processes, timeout):
+        """The real process, already connected to a server made by hand."""
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            listener.settimeout(20)
+            process = subprocess.Popen(
+                [sys.executable, *bpy.app.python_args, processes.heartbeat,
+                 "-p", str(listener.getsockname()[1]), "-d", "127.0.0.1",
+                 "-i", str(uuid.uuid4()), "-t", str(timeout)])
+            server, _address = listener.accept()
+        server.settimeout(20)
+        net._recv_exact(server, 4 + 16 + 1)
+        net._recv_exact(server, len(net.encode_message([b"INIT"])))
+        return process, server
+
+    with Processes() as processes:
+        process, server = heartbeat(processes, 5000)
+        server.sendall(ping[:6])
+        time.sleep(0.5)
+        check(process.poll() is None, "con medio mensaje, sigue esperando el resto")
+        answer = b""
+        try:
+            server.sendall(ping[6:])
+            answer = net._recv_exact(server, len(pong))
+        except (OSError, net.NetworkError):
+            pass
+        check(answer == pong, "y contesta cuando llega entero")
+        server.close()
+        check(process.wait(20) == 0, "si el servidor cierra, el latido termina")
+
+        process, server = heartbeat(processes, 500)
+        start = time.monotonic()
+        check(process.wait(20) == 0 and time.monotonic() - start > 1,
+              "y si calla, termina pasado el plazo")
+        server.close()
+
+
+# A session in a process of its own, without Blender, that can be killed.
+LONE_PEER = """
+import sys, time
+folder, role, name, port = sys.argv[1:5]
+sys.path.insert(0, folder)
+from replication import porcelain, protocol
+from replication.interface import Session
+from replication.repository import Repository
+
+class Thing:
+    uuid = None
+
+class BlThing(protocol.ReplicatedDatablock):
+    is_root = True
+    construct = staticmethod(lambda data: Thing())
+    dump = staticmethod(lambda thing: {"name": "thing"})
+    load = staticmethod(lambda data, thing: None)
+    resolve = staticmethod(lambda data: None)
+    resolve_deps = staticmethod(lambda thing: [])
+    needs_update = staticmethod(lambda thing, data: False)
+
+rdp = protocol.DataTranslationProtocol()
+rdp.register_implementation(Thing, BlThing)
+repository = Repository(rdp=rdp, username=name)
+porcelain.add(repository, Thing())
+porcelain.remote_add(repository, "origin", "127.0.0.1", int(port), server_password="")
+session = Session()
+session.register("on_connection")(lambda: print("open", flush=True))
+session.register("on_exit")(lambda reason: print("closed", reason, flush=True))
+if role == "host":
+    session.host(repository=repository, timeout=5000, server_password="",
+                 cache_directory=folder, server_log_level="WARNING")
+else:
+    session.connect(repository=repository, timeout=5000, server_password="")
+end = time.monotonic() + 60
+while time.monotonic() < end and session.state:
+    session.listen()
+    time.sleep(0.001)
+"""
+
+
+def abrupt_end(bpy):
+    section("P5c-05 · Si Blender se cierra de golpe, no deja nada atras")
+    from replication import net
+
+    def lone_peer(processes, role, name, port):
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-c", LONE_PEER, str(processes.folder),
+             role, name, str(port)], stdout=subprocess.PIPE, text=True)
+        return process, process.stdout.readline().strip()
+
+    def kill(process):
+        process.kill()
+        process.wait()
+        process.stdout.close()
+
+    def followed(peer):
+        """The server already gets the heartbeat of the Client. It is what
+        tells each side that the other has gone."""
+        client_data = peer.session.online_users.get("cliente")
+        return client_data is not None and client_data["latency"] != 999
+
+    port = free_port()
+    with Processes() as processes:
+        dead, said = lone_peer(processes, "host", "host", port)
+        check(said == "open", with_detail("un Host en su propio proceso", said))
+        client = Peer(bpy, "cliente")
+        client.join(port)
+        check(client.start(), with_detail("entra un Cliente", client.reason))
+        client.listen(10, lambda: followed(client))
+        kill(dead)
+        seconds = client.listen(20)
+        check(client.reason == "Server lost" and seconds < 5,
+              f"el Host se cierra de golpe y el Cliente lo sabe en {seconds:.1f} s:"
+              f" {client.reason}")
+        busy = "el puerto sigue ocupado"
+        end = time.monotonic() + 10
+        while busy and time.monotonic() < end:
+            time.sleep(0.1)
+            try:
+                net.check_port(port)
+                busy = None
+            except net.PortError:
+                pass
+        check(not busy, with_detail("su servidor termina y suelta el puerto", busy))
+
+        host = Peer(bpy, "host")
+        host.host(port)
+        check(host.start(), with_detail("y se puede volver a hostear", host.reason))
+        dead, said = lone_peer(processes, "client", "cliente", port)
+
+        def users():
+            return sorted(host.session.online_users)
+
+        host.listen(10, lambda: followed(host))
+        check(said == "open" and users() == ["cliente", "host"],
+              f"entra un Cliente en su propio proceso: {users()}")
+        kill(dead)
+        seconds = host.listen(20, lambda: users() == ["host"])
+        check(users() == ["host"],
+              f"se cierra de golpe y el Host deja de verlo en {seconds:.1f} s: {users()}")
+        client.join(port)
+        check(client.start(),
+              with_detail("y puede volver a entrar con su nombre", client.reason))
+        client.delete()
+        host.delete()
+
+
+def lost_while_sending(bpy):
+    section("P5c-05 · Si uno se cae justo cuando se le escribe, los demas siguen")
+    from replication import net
+
+    def pair():
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            far = socket.create_connection(listener.getsockname())
+            near, _address = listener.accept()
+        return far, near
+
+    def others_go_on(selector, size, newcomer):
+        """The server notices when it writes, before it polls again."""
+        with mock.patch.object(selectors, "DefaultSelector", selector):
+            router = net.Router()
+        gone, near = pair()
+        router.add_connection(b"gone", near)
+        other, near = pair()
+        router.add_connection(b"other", near)
+        try:
+            router.send(b"gone", [bytes(size)])
+            router.poll(10)
+            gone.close()  # with something left to read: like a crash
+            time.sleep(0.05)
+            for _again in range(3):
+                router.send(b"gone", [b"PING"])
+            if newcomer:  # it can get the number of the socket that closed
+                far, near = pair()
+                router.add_connection(b"new", near)
+                far.close()
+            other.sendall(net.encode_message([b"hello"]))
+            message, end = None, time.monotonic() + 5
+            while message is None and time.monotonic() < end:
+                router.poll(10)
+                message = router.recv()
+            return message == (b"other", [b"hello"])
+        except (OSError, KeyError, ValueError):
+            return False
+        finally:
+            router.close()
+            other.close()
+
+    # Windows uses the second one.
+    cases = [(selector, size, newcomer)
+             for selector in {selectors.DefaultSelector, selectors.SelectSelector}
+             for size in (1, 20_000_000) for newcomer in (False, True)]
+    failed = [(selector.__name__, *case) for selector, *case in cases
+              if not others_go_on(selector, *case)]
+    check(not failed, with_detail(
+        f"en {len(cases)} casos, el servidor sigue leyendo a los otros", failed))
 
 
 # --------------------------------------------------------------------------- #
@@ -1998,7 +2600,10 @@ def main():
     from multi_user import live_sync
     live_sync.QUICK = 60  # however slow this machine is, nothing waits
 
-    for test in (types_apart, type_by_registering, same_messages, one_place,
+    for test in (any_lease_and_password, twenty_starts, other_python_settings,
+                 server_that_does_not_start, busy_port, early_wake_up,
+                 abrupt_end, lost_while_sending,
+                 types_apart, type_by_registering, same_messages, one_place,
                  exact_curves, less_work, close_frames, without_action,
                  dragged_away, selection_kept, nodes_with_default_names,
                  nothing_selected, final_without_animation,

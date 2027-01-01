@@ -20,6 +20,8 @@ import argparse
 import logging
 import os
 import sys
+import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -30,8 +32,28 @@ sys.path.append(str(replication_lib.parent.parent))
 
 from replication.constants import CONNECTION_TIMEOUT
 from replication import net
+from replication.utils import end_with_owner
 
 logger = logging.getLogger(__name__)
+
+
+def next_message(command, timeout_ms):
+    """Next message from the server, or None if it closes the connection or
+    says nothing for ``timeout_ms``.
+
+    Dealer.poll() can come back before there is a message: as soon as the
+    connection is ready to write, or with only part of one. That does not mean
+    that the server is lost (AC-F5C-26), so keep waiting until the deadline.
+    """
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    while True:
+        message = command.recv()
+        if message is not None:
+            return message
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or command.closed:
+            return None
+        command.poll(remaining * 1000.0)
 
 
 def heartbeat(address="127.0.0.1", id=None, port=5562, timeout=CONNECTION_TIMEOUT):
@@ -42,8 +64,7 @@ def heartbeat(address="127.0.0.1", id=None, port=5562, timeout=CONNECTION_TIMEOU
     command.send([b"INIT"])
     logging.info("TTL running")
     while True:
-        command.poll(loop_interval)
-        message = command.recv()
+        message = next_message(command, loop_interval)
 
         if message is not None:
             command.send([b"PONG"])
@@ -61,8 +82,18 @@ if __name__ == "__main__":
     parser.add_argument(
         "-t", "--timeout", required=True, help="timeout before disconnection"
     )
+    parser.add_argument(
+        "--end-with-owner",
+        help="end with the process that keeps our stdin open",
+        action="store_true",
+    )
 
     args = parser.parse_args()
+
+    if args.end_with_owner:
+        # If this process went on answering, the server would believe that a
+        # Blender that crashed is still in the session.
+        threading.Thread(target=end_with_owner, daemon=True).start()
 
     heartbeat(
         port=int(args.port),

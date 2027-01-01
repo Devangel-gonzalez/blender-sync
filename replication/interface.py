@@ -55,9 +55,13 @@ from .objects import (
     UpdateUserMetadata,
 )
 from .utils import current_milli_time
-from . import porcelain
+from . import net, porcelain
 
 this = sys.modules[__name__]
+
+# How long to wait for our own server to end, in seconds. It is killed, so it
+# normally takes a few milliseconds.
+SERVER_END_TIMEOUT = 2.0
 
 
 class Session(object):
@@ -143,7 +147,9 @@ class Session(object):
                 str(self.remote.uuid),
                 "-t",
                 str(timeout),
-            ]
+                "--end-with-owner",
+            ],
+            stdin=subprocess.PIPE,  # see utils.end_with_owner
         )
 
     def host(
@@ -174,35 +180,53 @@ class Session(object):
         # DD-49: this peer hosts the session; mark its remote authoritative
         # (kick gate). Authority itself is bound by the lease, not a password.
         active_remote.authoritative = True
-        # Create a server and serve
-        self._server = subprocess.Popen(
-            [
-                sys.executable,
-                *subprocess_python_args,
-                SERVER_SCRIPT_PATH,
-                "-p",
-                str(active_remote.port),
-                "-t",
-                str(timeout),
-                "-spwd",
-                str(server_password),
-                "--attached",
-                "--log-level",
-                server_log_level,
-                "--log-file",
-                os.path.join(cache_directory, "multiuser_server.log"),
-                "--host-lease",
-                host_lease,
-            ]
-        )
+        server = None
+        try:
+            # The remote is already trying to connect. If somebody else has
+            # the port, it would join their session instead of ours.
+            net.check_port(active_remote.port)
+            # Create a server and serve
+            server = self._server = subprocess.Popen(
+                [
+                    sys.executable,
+                    *subprocess_python_args,
+                    SERVER_SCRIPT_PATH,
+                    "-p",
+                    str(active_remote.port),
+                    "-t",
+                    str(timeout),
+                    # The password and the lease go in one piece with their
+                    # option (AC-F5C-17). Either can start with "-", and on
+                    # its own the server would take it for another option.
+                    f"--server-password={server_password}",
+                    "--attached",
+                    "--log-level",
+                    server_log_level,
+                    "--log-file",
+                    os.path.join(cache_directory, "multiuser_server.log"),
+                    f"--host-lease={host_lease}",
+                    "--end-with-owner",
+                ],
+                stdin=subprocess.PIPE,  # see utils.end_with_owner
+            )
 
-        self.connect(
-            repository=repository,
-            remote=remote,
-            timeout=timeout,
-            server_password=server_password,
-            host_lease=host_lease,
-        )
+            self.connect(
+                repository=repository,
+                remote=remote,
+                timeout=timeout,
+                server_password=server_password,
+                subprocess_python_args=subprocess_python_args,
+                host_lease=host_lease,
+            )
+        except Exception:
+            # Leave nothing behind: neither a remote that keeps trying to
+            # connect nor a server.
+            active_remote.command.close()
+            active_remote.data.close()
+            if server is not None:
+                self._end_server()
+                self._state = STATE_INITIAL
+            raise
 
     def init(self):
         """Init the repository data
@@ -223,11 +247,26 @@ class Session(object):
         logging.info(f"Exiting session, reason {reason}")
         if self.is_connection_alive():
             self._ttl.kill()
-        if self._server:
-            self._server.kill()
+        self._end_server()
         self.call_registered("on_exit", reason=reason)
 
         self._state = STATE_INITIAL
+
+    def _end_server(self):
+        """End our own server, if we have one, and forget it.
+
+        It waits for the process: until it ends, the next session would
+        connect to this one. And this same object can join somebody else's
+        session later, where a server that ended must not count.
+        """
+        server, self._server = self._server, None
+        if server is None:
+            return
+        server.kill()
+        try:
+            server.wait(timeout=SERVER_END_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            logging.warning("The server has not ended yet, its port is still in use")
 
     # NETWORKING
     def is_connection_alive(self):
@@ -407,6 +446,20 @@ class Session(object):
         :type timeout: int
         """
         if self._state in [STATE_INITIAL, STATE_QUITTING]:
+            return
+
+        if self._server is not None and self._server.poll() is not None:
+            # Our own server has ended. Say it now (AC-F5C-26): if it could not
+            # even start, the timeout below would only say, seconds later, that
+            # no server was found.
+            if self._state == STATE_AUTH:
+                reason = (
+                    f"The server could not start (code {self._server.returncode}). "
+                    "The system console says why"
+                )
+            else:
+                reason = "Server lost"
+            self.disconnect(reason=reason)
             return
 
         if not self.is_connection_alive():

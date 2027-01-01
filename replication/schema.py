@@ -25,8 +25,9 @@ Phase 1b scope (ORDEN-FASE-1B v1.2):
   - PRESENCE_METADATA_KEYS is the single source of truth for D-58.
   - DD03_VISIBILITY_ENTRIES are traceable placeholders for phase 7; no
     dumps/loads are changed here.
-  - LIVE_INTERACTION_ENTRIES declares pose (active) and object_transform
-    (active from fase 1c, D-57). The InteractionRegistry (D-55) is P1B-06.
+  - LIVE_INTERACTION_ENTRIES declares pose (active), object_transform
+    (active from fase 1c, D-57) and action_keys (fase 5c, D-61). The
+    InteractionRegistry (D-55) is P1B-06.
 """
 
 SCHEMA_VERSION = 1
@@ -93,6 +94,12 @@ LIVE_INTERACTION_ENTRIES = (
         "kind": "object_transform",
         "channel": "live_sync",
         "entity_key": ("object_uuid",),
+        "status": "active",
+    },
+    {
+        "kind": "action_keys",
+        "channel": "live_sync",
+        "entity_key": ("action_uuid", "block"),
         "status": "active",
     },
 )
