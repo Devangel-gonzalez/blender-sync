@@ -55,6 +55,13 @@ class HostObjectStreamer(SelectionStreamer):
         return {"channel": CHANNEL, "kind": "object_transform",
                 "action": action, "object_uuid": key[0], **data}
 
+    def _updates(self, items):
+        if items:
+            yield ({"channel": CHANNEL, "kind": "object_transform",
+                    "action": "update"}, "objects",
+                   [{"object_uuid": uuid, **channels}
+                    for (uuid,), channels in items])
+
     def is_live(self, datablock):
         return (getattr(datablock, "uuid", None),) in self._items
 

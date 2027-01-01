@@ -19,14 +19,24 @@
 rotation channels, and the Host half that follows what is selected."""
 
 import logging
+import math
 import time
+import zlib
 
 import bpy
 import mathutils
 
-from .adapter import CHANNEL, IDLE, INTERACTING, HostAdapter
+from .adapter import IDLE, INTERACTING, HostAdapter
+from .transport import Replacing
 
-UPDATE_INTERVAL = 1.0 / 60.0  # max update rate sent over the wire
+# How often what changes is sent, and in how many messages (VP-29)
+UPDATE_INTERVAL = 1.0 / 60.0
+MESSAGES_PER_UPDATE = 1
+# So that none can get near MAX_MESSAGE_SIZE, however long the names are
+ITEMS_PER_MESSAGE = 1000
+
+# What is said of each thing
+CHANNELS = ("location", "rotation_mode", "rotation", "scale")
 
 # Blender exposes a running operator under several different names depending on
 # where you look: the dotted bl_idname ("transform.rotate"), the RNA identifier
@@ -53,12 +63,9 @@ TRANSFORM_OPERATORS = frozenset({
 # as finished.
 TRANSFORM_IDLE_TIMEOUT = 1.0
 
-# How often an open stream re-sends its transforms while nothing is changing. "start"
-# is broadcast only once per selection, so a viewer that connects afterwards
-# would otherwise see nothing at all until the Host next moves a bone. A newly
-# connected viewer is handled immediately by the client_count check in tick();
-# this is the safety net for a re-send that was missed while idle.
-HEARTBEAT_INTERVAL = 0.1
+# All that is selected is sent again this often, even if nothing changes, in
+# case a viewer has missed something.
+HEARTBEAT_INTERVAL = 1.0
 
 # Set once modal_operators has proven unreadable, so the warning is emitted a
 # single time instead of on every one of the 60 ticks per second.
@@ -150,15 +157,6 @@ def _operator_identities(op):
         yield identifier
 
 
-def matrix_to_lists(matrix) -> list:
-    """Row-major nested list, unambiguous to rebuild with mathutils.Matrix()."""
-    return [[matrix.row[r][c] for c in range(4)] for r in range(4)]
-
-
-def matrix_from_lists(rows):
-    return mathutils.Matrix([[float(v) for v in row] for row in rows])
-
-
 def matrices_equal(a, b) -> bool:
     for r in range(4):
         for c in range(4):
@@ -192,25 +190,12 @@ def _rotation_values(rotation_mode: str, quat):
     return (euler.x, euler.y, euler.z)
 
 
-def raw_rotation(item):
-    """The raw rotation channels of a bone or object, in its rotation_mode.
-
-    Read straight off it rather than derived from matrix_basis. A matrix
-    cannot represent more than one full turn, so a Host euler of 270 degrees
-    comes back out of decompose() as -90: the pose looks identical but the
-    stored value differs, and the viewer's animation then plays wrong.
-    """
-    return tuple(getattr(item, rotation_path(item.rotation_mode)))
-
-
 def _rotation_to_quaternion(rotation_mode: str, values):
     """Rotation channel values as a quaternion, for cross-mode conversion."""
     if rotation_mode == "QUATERNION":
         return mathutils.Quaternion(values)
     if rotation_mode == "AXIS_ANGLE":
-        # Blender's axis-angle is a single (angle, x, y, z) sequence, which is
-        # exactly what the Quaternion constructor accepts.
-        return mathutils.Quaternion(values)
+        return mathutils.Quaternion(values[1:], values[0])
     return mathutils.Euler(values, rotation_mode).to_quaternion()
 
 
@@ -229,32 +214,12 @@ def _rotation_values_for_mode(target_mode: str, source_mode: str, values):
 
 
 def channel_values(item, message: dict):
-    """Location, rotation and scale to key, in this item's rotation_mode.
-
-    Prefers the raw channels the Host sent. Deriving rotation from
-    matrix_basis instead normalises a multi-turn euler into [-180, 180], so
-    a Host value of 270 degrees would be keyed as -90: same visible pose,
-    wrong stored value, and the animation plays incorrectly. The matrix
-    fallback stays so a viewer paired with an older Host build still works.
-    """
-    rotation = message.get("rotation")
-    rotation_mode = message.get("rotation_mode")
-    location = message.get("location")
-    scale = message.get("scale")
-
-    if (rotation is not None and rotation_mode
-            and location is not None and scale is not None):
-        return (
-            tuple(location),
-            _rotation_values_for_mode(
-                item.rotation_mode, rotation_mode, rotation),
-            tuple(scale),
-        )
-
-    matrix = matrix_from_lists(message.get("matrix_basis"))
-    location, rotation, scale = matrix.decompose()
-    return (tuple(location), _rotation_values(item.rotation_mode, rotation),
-            tuple(scale))
+    """Location, rotation and scale to key, in this item's rotation_mode."""
+    return (tuple(message["location"]),
+            _rotation_values_for_mode(item.rotation_mode,
+                                      message["rotation_mode"],
+                                      message["rotation"]),
+            tuple(message["scale"]))
 
 
 class SelectionStreamer(HostAdapter):
@@ -284,8 +249,8 @@ class SelectionStreamer(HostAdapter):
         self._items.clear()
         self._last_send = 0.0
         self._last_motion = 0.0
-        self._last_broadcast = 0.0
-        self._last_client_count = 0
+        self._last_full = 0.0  # when all of it was sent
+        self._joined = None  # how many viewers had connected by then
 
     # -- what each type knows --------------------------------------------- #
 
@@ -302,6 +267,12 @@ class SelectionStreamer(HostAdapter):
         raise NotImplementedError
 
     def _message(self, action, key, **data) -> dict:
+        """To tell that a key starts or ends."""
+        raise NotImplementedError
+
+    def _updates(self, items: list):
+        """What to send when these (key, channels) have changed. Yields each
+        message without its list, the name of the list, and the list."""
         raise NotImplementedError
 
     # -- the stream ------------------------------------------------------- #
@@ -313,27 +284,20 @@ class SelectionStreamer(HostAdapter):
 
     def tick(self, broadcaster):
         transform = self._active_transform()
+        selected = self._selected()
 
-        if self._selected():
+        if selected:
             if self.state == IDLE:
-                self._begin(broadcaster)
+                self._begin(broadcaster, selected)
             else:
-                self._update_selection(broadcaster)
-                # A viewer that joins mid-selection missed the single "start",
-                # so re-send at once rather than letting it wait out the
-                # heartbeat - otherwise the overlay shows up late and every
-                # selection reads as laggy.
-                clients = broadcaster.client_count
-                joined = clients != self._last_client_count
-                self._last_client_count = clients
-
-                # "start" is broadcast once per selection, and _update stays
-                # silent while nothing moves, so an already-connected viewer
-                # still needs the periodic re-send as a safety net.
-                idle = (time.monotonic() - self._last_broadcast) \
-                    >= HEARTBEAT_INTERVAL
+                self._update_selection(broadcaster, selected)
+                # A viewer that has just connected needs all of it, and has
+                # it at once.
+                joined = broadcaster.joined != self._joined
+                old = (time.monotonic() - self._last_full
+                       >= HEARTBEAT_INTERVAL)
                 self._update(broadcaster, force=joined,
-                             heartbeat=joined or idle)
+                             heartbeat=joined or old)
         elif self.state == INTERACTING:
             self._finish(broadcaster)
 
@@ -387,8 +351,8 @@ class SelectionStreamer(HostAdapter):
             "end", key, frame=self.frame, is_cancelled=is_cancelled))
         return is_cancelled
 
-    def _begin(self, broadcaster):
-        selected = self._selected()
+    def _begin(self, broadcaster, selected=None):
+        selected = self._selected() if selected is None else selected
         if not selected:
             return
         self.frame = bpy.context.scene.frame_current
@@ -409,9 +373,9 @@ class SelectionStreamer(HostAdapter):
         # waiting a full update interval.
         self._update(broadcaster, force=True)
 
-    def _update_selection(self, broadcaster):
+    def _update_selection(self, broadcaster, selected=None):
         """Follow what is selected now."""
-        selected = self._selected()
+        selected = self._selected() if selected is None else selected
         if selected.keys() == self._items.keys():
             return
         for key in self._items.keys() - selected.keys():
@@ -437,29 +401,46 @@ class SelectionStreamer(HostAdapter):
         self.frame = current_frame
         self._last_send = now
 
+        full = heartbeat or frame_changed
+        items = []
         for key, item in evaluated.items():
             record = self._items[key]
             # Comparing the raw channels rather than the matrix is what makes
             # a change from 270 to 630 degrees count as motion at all: both
-            # produce an identical matrix_basis.
-            payload = {
-                "location": tuple(item.location),
-                "rotation_mode": item.rotation_mode,
-                "rotation": raw_rotation(item),
-                "scale": tuple(item.scale),
-            }
-            changed = frame_changed or payload != record["sent"]
-            if not changed and not heartbeat:
+            # produce an identical matrix.
+            mode = item.rotation_mode
+            channels = (tuple(item.location), mode,
+                        tuple(getattr(item, rotation_path(mode))),
+                        tuple(item.scale))
+            changed = frame_changed or channels != record["sent"]
+            if not changed and not full:
                 continue
             if changed:
                 # A heartbeat re-send is deliberately NOT counted as motion.
                 self._last_motion = now
-            record["sent"] = payload
-            self._last_broadcast = now
-            broadcaster.broadcast(self._message(
-                "update", key, frame=self.frame,
-                # Still sent: a viewer on an older build reads only this.
-                matrix_basis=matrix_to_lists(item.matrix_basis), **payload))
+            record["sent"] = channels
+            items.append((key, dict(zip(CHANNELS, channels))))
+
+        if full or len(items) == len(self._items):
+            self._last_full = now
+            self._joined = broadcaster.joined
+        for message, field, group in self._updates(items):
+            size = min(ITEMS_PER_MESSAGE,
+                       math.ceil(len(group) / MESSAGES_PER_UPDATE))
+            for start in range(0, len(group), size):
+                part = dict(message, frame=self.frame,
+                            **{field: group[start:start + size]})
+                if len(items) == len(self._items):
+                    # All that is selected
+                    part = Replacing(part)
+                    part.number = zlib.crc32(
+                        repr((message, start)).encode("utf-8"))
+                broadcaster.broadcast(part)
+
+    def stop(self, broadcaster):
+        if self.state == INTERACTING:
+            self._finish(broadcaster)
+        self.reset()
 
     def _finish(self, broadcaster):
         """Tell that nothing is sent any more."""

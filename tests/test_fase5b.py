@@ -2961,6 +2961,9 @@ def keyframes_redrawn(bpy):
         window_manager=SimpleNamespace(windows=[window])))
     engine = live_sync.LiveSyncEngine()
     engine.receiver = SimpleNamespace(inbox=queue.Queue())
+    engine.receiver.inbox.put({
+        "channel": live_sync.CHANNEL, "action": "hello",
+        "version": "1.0.0", "format": live_sync.FORMAT})
     with mock.patch.object(live("overlay"), "bpy", fake), \
             mock.patch.object(engine.clients["object_transform"], "apply"):
         engine._drain_inbox()
@@ -3103,6 +3106,9 @@ def poses_at_once(bpy):
 
     engine, clock = live_sync.LiveSyncEngine(), [100.0]
     engine.receiver = SimpleNamespace(inbox=queue.Queue())
+    engine.receiver.inbox.put({
+        "channel": live_sync.CHANNEL, "action": "hello",
+        "version": "1.0.0", "format": live_sync.FORMAT})
     applied = []
 
     def put(count, uuid="u"):

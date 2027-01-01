@@ -39,6 +39,7 @@ INTERACTIONS = {
         "kind": "pose",
         "channel": CHANNEL,
         "entity_key": ("armature_uuid", "bone_name"),
+        "items": "bones",
         "status": "active",
         "module": ".live.pose",
         "host_adapter": "HostPoseStreamer",
@@ -49,6 +50,7 @@ INTERACTIONS = {
         "kind": "object_transform",
         "channel": CHANNEL,
         "entity_key": ("object_uuid",),
+        "items": "objects",
         "status": "active",
         "module": ".live.object_transform",
         "host_adapter": "HostObjectStreamer",
@@ -59,12 +61,16 @@ INTERACTIONS = {
 
 
 def register(kind, module, host_adapter, client_adapter, entity_key,
-             actions=ACTIONS):
-    """Declare a live type. The engines made from now on have it."""
+             actions=ACTIONS, items=None):
+    """Declare a live type. The engines made from now on have it.
+
+    A message can be about several things at once: `items` is the field with
+    the list of what is said of each one."""
     INTERACTIONS[kind] = {
         "kind": kind,
         "channel": CHANNEL,
         "entity_key": tuple(entity_key),
+        "items": items,
         "status": "active",
         "module": module,
         "host_adapter": host_adapter,
@@ -133,6 +139,35 @@ def accepts(message):
 def entity_key(kind, message):
     """What tells apart, among the messages of this kind, those of one thing."""
     return tuple(message.get(field) for field in INTERACTIONS[kind]["entity_key"])
+
+
+def split(message, seen=None):
+    """One message for each thing that a message is about. What is not in its
+    list is common to all of them.
+
+    Those in `seen`, a set, are left out, and the rest are added to it: for a
+    Client that falls behind, what has been replaced is never built."""
+    kind = message_kind(message)
+    field, names = INTERACTIONS[kind]["items"], INTERACTIONS[kind]["entity_key"]
+    items, common = message.get(field), {}
+    if isinstance(items, list):
+        common = {name: value for name, value in message.items()
+                  if name != field}
+    else:
+        items = [message]
+    found = []
+    for item in reversed(items):
+        if not isinstance(item, dict):
+            continue
+        if seen is not None:
+            entity = (kind, *[item[name] if name in item else common.get(name)
+                              for name in names])
+            if entity in seen:
+                continue
+            seen.add(entity)
+        found.append({**common, **item})
+    found.reverse()
+    return found
 
 
 def resolve_adapters_for(kind):

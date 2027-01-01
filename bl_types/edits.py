@@ -124,7 +124,7 @@ def _object_edits(obj, last, live, posed):
     # matrix_local is worked out from the parent and the constraints.
     ignore = {"matrix_local"}
     if live or moves(animated):
-        ignore.add("matrix_basis")
+        ignore |= {"matrix_basis", "rotation"}
         yield moved_by_hand(current["transforms"], last.get("transforms", {}),
                             animated)
     yield _differs(current["transforms"], last.get("transforms", {}), "",

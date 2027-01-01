@@ -7,6 +7,11 @@ rest of the add-on names none, and what travels and what the Client keys is the
 same as before. A single place decides where the temporary keyframe goes, with
 an Action or without one.
 
+P5c-03: only what changes travels, in one message for each instant and
+armature, with exact turns; the Client tells if the add-on of the Host is
+another, the channel opens again by itself, and what is shown comes back at
+once.
+
 P5c-02: the temporary keyframe leaves the curves exactly as they were, moves
 instead of being created at each frame, gives back what had no Action, keeps
 out of an incoming Action that is not its own, and waits while the user of the
@@ -18,6 +23,7 @@ Look for the final `RESULT: PASS` line.
 import importlib
 import inspect
 import json
+import math
 import queue
 import shutil
 import sys
@@ -123,15 +129,23 @@ def keys(obj) -> dict:
             for curve in bag.fcurves}
 
 
+def hello(**changes):
+    """The first thing that a Client receives."""
+    adapter = live("adapter")
+    return {"channel": adapter.CHANNEL, "action": adapter.GREETING,
+            "version": "1.0.0", "format": adapter.FORMAT, **changes}
+
+
 class Wire:
     """What the Host sends, and an engine of a Client that receives it."""
 
-    client_count = 1
+    client_count = joined = 1
 
     def __init__(self, live_sync):
         self.sent = []
         self.engine = live_sync.LiveSyncEngine()
         self.engine.receiver = SimpleNamespace(inbox=queue.Queue())
+        self.engine.receiver.inbox.put(hello())
 
     def broadcast(self, message):
         self.sent.append(message)
@@ -269,9 +283,9 @@ def type_by_registering(bpy):
 
 
 def same_messages(bpy):
-    """The messages are, one by one, those of phase 5b."""
+    """What travels, field by field."""
     from multi_user import live_sync
-    section("P5c-01: viaja lo mismo que antes (AC-F5C-20)")
+    section("P5c-03: que viaja, y cuando (AC-F5C-05 y 06)")
     purge(bpy)
     scene = bpy.context.scene
     posed = rig(bpy, "rig")
@@ -280,8 +294,13 @@ def same_messages(bpy):
 
     def summary():
         return [tuple(message[name] for name in message
-                      if name not in ("channel", "matrix_basis"))
+                      if name != "channel")
                 for message in wire.sent]
+
+    def moved(name, values, rotation=(0, 0, 0)):
+        return {"bone_name" if name in ("uno", "dos") else "object_uuid": name,
+                "location": values, "rotation_mode": "XYZ",
+                "rotation": rotation, "scale": (1, 1, 1)}
 
     def select(*objects):
         bpy.context.view_layer.update()
@@ -289,18 +308,17 @@ def same_messages(bpy):
             obj.select_set(obj in objects)
         bpy.context.view_layer.objects.active = objects[0] if objects else None
 
-    still = ("XYZ", (0, 0, 0), (1, 1, 1))
+    zero = (0, 0, 0)
     streamer = live("object_transform").HostObjectStreamer()
     select(boxes[0])
     streamer.tick(wire)
     check(summary() == [
         ("object_transform", "start", "a", 1),
-        ("object_transform", "update", "a", 1, (0, 0, 0), *still)],
+        ("object_transform", "update", 1, [moved("a", zero)])],
         "objeto: al seleccionarlo")
     check(list(wire.sent[1]) == [
-        "channel", "kind", "action", "object_uuid", "frame", "matrix_basis",
-        "location", "rotation_mode", "rotation", "scale"],
-        "con los mismos campos y en el mismo orden")
+        "channel", "kind", "action", "frame", "objects"],
+        "con los campos del SRS 5.7, y sin matrix_basis")
     wire.sent.clear()
     boxes[0].location.x = 2
     scene.frame_set(7)
@@ -309,9 +327,35 @@ def same_messages(bpy):
     streamer.tick(wire)
     check(summary() == [
         ("object_transform", "start", "b", 1),
-        ("object_transform", "update", "a", 7, (2, 0, 0), *still),
-        ("object_transform", "update", "b", 7, (0, 0, 0), *still)],
-        "al moverlo, cambiar de fotograma y seleccionar otro")
+        ("object_transform", "update", 7,
+         [moved("a", (2, 0, 0)), moved("b", zero)])],
+        "al moverlo, cambiar de fotograma y seleccionar otro, en un mensaje")
+    wire.sent.clear()
+    boxes[1].location.x = 3
+
+    def again():
+        bpy.context.view_layer.update()
+        streamer._last_send = 0
+        streamer.tick(wire)
+
+    again()
+    check(summary() == [("object_transform", "update", 7,
+                         [moved("b", (3, 0, 0))])], "solo el que se mueve")
+    boxes[1].location.x = 0
+    again()
+    wire.sent.clear()
+    for _ in range(20):
+        again()
+    check(not wire.sent, "quietos no se reenvian")
+    streamer._last_full -= 1
+    again()
+    check([len(message["objects"]) for message in wire.sent] == [2],
+          "salvo un envio completo por segundo")
+    wire.sent.clear()
+    wire.joined = 2
+    streamer.tick(wire)
+    check([len(message["objects"]) for message in wire.sent] == [2],
+          "y al momento si entra otro Cliente")
     check(streamer.is_live(boxes[1]) and not streamer.is_live(posed),
           "se sabe de que objetos es")
     wire.sent.clear()
@@ -330,21 +374,19 @@ def same_messages(bpy):
     streamer.tick(wire)
     check(sorted(summary()) == sorted(
         [("start", "rig", bone, 1) for bone in ("uno", "dos")]
-        + [("update", "rig", bone, 1, (0, 0, 0), *still)
-           for bone in ("uno", "dos")]),
+        + [("update", "rig", 1, [moved(bone, zero)
+                                 for bone in ("uno", "dos")])]),
         "huesos: al seleccionarlos")
     check(list(wire.sent[-1]) == [
-        "channel", "action", "armature_uuid", "bone_name", "frame",
-        "matrix_basis", "location", "rotation_mode", "rotation", "scale"],
-        "con los mismos campos y en el mismo orden")
+        "channel", "action", "armature_uuid", "frame", "bones"],
+        "con los campos del SRS 5.7, y sin matrix_basis")
     wire.sent.clear()
     posed.pose.bones["uno"].rotation_euler.x = 7
     bpy.context.view_layer.update()
     streamer._last_send = 0
-    streamer._last_client_count = 1
     streamer.tick(wire)
-    check([message["bone_name"] for message in wire.sent] == ["uno"]
-          and wire.sent[0]["rotation"][0] == 7,
+    check([message["bones"] for message in wire.sent]
+          == [[moved("uno", zero, (7, 0, 0))]],
           "solo el que se mueve, y sin perder vueltas")
     wire.sent.clear()
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -707,6 +749,58 @@ def nothing_selected(bpy):
     purge(bpy)
 
 
+def deselected_at_once(bpy, obj, last):
+    """Alt+R and Alt+A so quick that Blender tells the first after the second,
+    however long it takes."""
+    from types import SimpleNamespace as Fake
+
+    from multi_user import handlers, live_sync
+    from multi_user.bl_types.edits import edits
+
+    def told():
+        """Whether what the timer finds deselected is sent."""
+        handlers.forget_reported()
+        handlers.report_released()
+        return obj.uuid in handlers._reported and any(edits(
+            obj, last, True, handlers._posed.get(obj.uuid, ())))
+
+    bones, host = obj.pose.bones, live_sync.engine.hosts["pose"]
+    known = handlers.session, live_sync.is_host
+    handlers.session = Fake(
+        state=handlers.STATE_ACTIVE, repository=Fake(
+            graph={obj.uuid: Fake(instance=obj)}))
+    live_sync.is_host = lambda: True
+    try:
+        for bone in bones:
+            bone.select = bone.name == "uno"
+        host._known = set()
+        check(not told(), "un hueso seleccionado no se compara al tocarlo")
+        bones["uno"].location.x += 1
+        bones["uno"].select = False
+        check(told(), "un hueso cambiado y deseleccionado a la vez se envia")
+        check(not told(), "una sola vez")
+        bones["uno"].select = True
+        told()
+        bpy.ops.object.mode_set(mode='OBJECT')
+        check(told(), "tambien al salir del Modo Pose")
+        bpy.ops.object.mode_set(mode='POSE')
+        told()
+        bones["uno"].location.x -= 1
+        bones["uno"].select = False
+        check(not told(), "si queda como estaba, no")
+        bones["uno"].location.x += 1
+        check(not told(), "lo que se mueve sin seleccionarlo, tampoco")
+        obj.data.bones.active = obj.data.bones["dos"]
+        told()
+        obj.data.bones.active = obj.data.bones["uno"]
+        check(told(), "elegido, cambiado y deseleccionado de una vez, si")
+        check(not told(), "y no por seguir activo")
+        bones["uno"].location.x -= 1
+    finally:
+        handlers.session, live_sync.is_host = known
+        host._known = set()
+
+
 def final_without_animation(bpy):
     """What nothing animates stays where the Host confirms it."""
     section("P5c-02b: sin animacion, lo que confirma el Host es definitivo")
@@ -746,6 +840,11 @@ def final_without_animation(bpy):
         sent, data = told(obj, last)
         check(not sent and data["transforms"] == last["transforms"],
               "con keyframes, no")
+        obj.rotation_euler.z += math.tau
+        bpy.context.view_layer.update()
+        sent, data = told(obj, last)
+        check(sent and near(data["transforms"]["rotation"][2], math.tau),
+              "sin keyframes en el giro, una vuelta entera tambien se envia")
 
         purge(bpy)
         obj = rig(bpy, "cosa", 1)
@@ -772,6 +871,7 @@ def final_without_animation(bpy):
               "y el que tiene keyframes en la misma Action, no")
         bones["uno"].location.x -= 2
         check(not told(obj, last)[0], "si se cancela o deshace, no hay cambio")
+        deselected_at_once(bpy, obj, last)
         bpy.ops.object.mode_set(mode='OBJECT')
     finally:
         live_sync.is_live = known
@@ -900,6 +1000,7 @@ def dragging_waits(bpy):
     before = exact(obj)
     engine = live_sync.LiveSyncEngine()
     engine.receiver = SimpleNamespace(inbox=queue.Queue())
+    engine.receiver.inbox.put(hello())
 
     def arrive(*messages):
         for message in messages:
@@ -939,6 +1040,7 @@ def applying_rests(bpy):
     obj = rig(bpy, "cosa", 1, 30)
     engine = live_sync.LiveSyncEngine()
     engine.receiver = SimpleNamespace(inbox=queue.Queue())
+    engine.receiver.inbox.put(hello())
 
     def shown():
         return [round(p.co.x) for p in curves_of(obj)[0].keyframe_points]
@@ -957,6 +1059,10 @@ def applying_rests(bpy):
     engine._rest_until = 0
     send()
     check(shown() == [1, 7, 30], "y luego se ve lo ultimo")
+    engine._rest_until = time.monotonic() + 60
+    engine.clients["pose"].cleanup()
+    send()
+    check(shown() == [1, 7, 30], "lo que algo ha quitado vuelve sin esperar")
     engine._rest_until = time.monotonic() + 60
     send(pose_message("end"))
     check(shown() == [1, 30], "al deseleccionar se quita sin esperar")
@@ -1019,6 +1125,352 @@ def odd_names(bpy):
     purge(bpy)
 
 
+def pose_both(bpy, *rigs):
+    """Pose Mode in all of them, with every bone selected."""
+    bpy.context.view_layer.update()
+    for obj in bpy.context.view_layer.objects:
+        obj.select_set(obj in rigs)
+    bpy.context.view_layer.objects.active = rigs[0]
+    bpy.ops.object.mode_set(mode='POSE')
+    bpy.ops.pose.select_all(action='SELECT')
+
+
+def several_armatures(bpy):
+    section("P5c-03: huesos de varias armaduras a la vez (AC-F5C-33)")
+    from multi_user import live_sync
+    purge(bpy)
+    # The same names in both
+    rigs = [rig(bpy, "A"), rig(bpy, "B")]
+    pose_both(bpy, *rigs)
+    for number, obj in enumerate(rigs, 1):
+        for bone in obj.pose.bones:
+            bone.location.x = number
+    bpy.context.view_layer.update()
+    wire = Wire(live_sync)
+    streamer = live("pose").HostPoseStreamer()
+    streamer.tick(wire)
+    updates = [m for m in wire.sent if m["action"] == "update"]
+    check(sorted((m["armature_uuid"], len(m["bones"])) for m in updates)
+          == [("A", 2), ("B", 2)], "un mensaje por armadura, con sus huesos")
+    check({(m["armature_uuid"], bone["location"][0]) for m in updates
+           for bone in m["bones"]} == {("A", 1), ("B", 2)},
+          "cada hueso con su pose, aunque se llamen igual")
+    wire.engine._drain_inbox()
+    check(all(len(keys(obj)) == 18 for obj in rigs), "el Cliente ve las dos")
+
+    wire.sent.clear()
+    bpy.context.view_layer.objects.active = rigs[1]
+    streamer._last_send = 0
+    streamer.tick(wire)
+    check(not any(m["action"] == "end" for m in wire.sent)
+          and len(streamer._items) == 4,
+          "cambiar de armadura activa no corta la otra")
+    bpy.ops.object.mode_set(mode='OBJECT')
+    streamer.tick(wire)
+    wire.engine._drain_inbox()
+    check(not any(keys(obj) for obj in rigs), "y al salir no queda nada")
+    purge(bpy)
+
+
+def exact_turns(bpy):
+    section("P5c-03: los giros llegan exactos (AC-F5C-24)")
+    from math import pi
+    from multi_user import live_sync
+    from multi_user.bl_types import bl_object
+    for angle in (pi, 1.5 * pi, -1.5 * pi, 7 * pi):
+        name = f"{round(angle * 180 / pi)} grados"
+        purge(bpy)
+        posed, box = rig(bpy, "rig"), empty(bpy, "caja")
+        bpy.context.view_layer.update()
+        for obj in bpy.context.view_layer.objects:
+            obj.select_set(obj == box)
+        bpy.context.view_layer.objects.active = box
+        box.rotation_mode = 'XYZ'
+        box.rotation_euler = (angle, 0.1, 0)
+        for bone in posed.pose.bones:
+            bone.rotation_euler = (angle, 0.1, 0)
+        bpy.context.view_layer.update()
+        seen = {}
+        for half, obj in (("object_transform", box), ("pose", posed)):
+            if half == "pose":
+                pose_both(bpy, posed)
+            wire = Wire(live_sync)
+            live(half).__dict__[{
+                "pose": "HostPoseStreamer",
+                "object_transform": "HostObjectStreamer"}[half]]().tick(wire)
+            wire.engine._drain_inbox()
+            seen[half] = [
+                points[0][1] for (path, index), points in keys(obj).items()
+                if path.endswith("rotation_euler") and index == 0]
+        bpy.ops.object.mode_set(mode='OBJECT')
+        check(all(values and all(abs(value - angle) < 1e-5
+                                 for value in values)
+                  for values in seen.values()), f"{name}: en vivo")
+        purge(bpy)
+        box = empty(bpy, "caja")
+        box.rotation_euler = (angle, 0.1, 0)
+        data = bl_object.dump_settings(box)
+        box.rotation_euler = (0, 0, 0)
+        bl_object.load_transform(data, box)
+        check(abs(box.rotation_euler.x - angle) < 1e-5,
+              f"{name}: y el dato definitivo de un objeto")
+
+    data["transforms"]["rotation"] = [2, 2, 2]
+    bl_object.load_transform(data, box)
+    turned = box.rotation_euler.x
+    data["transforms"].pop("rotation")
+    bl_object.load_transform(data, box)
+    check(box.rotation_euler.x == turned,
+          "si no es el de la matriz, o no llega, vale la matriz")
+
+    import mathutils
+    turn = mathutils.Quaternion((0, 0, 1), 1.0)
+    values = live("transform").channel_values(
+        SimpleNamespace(rotation_mode='QUATERNION'),
+        {"location": (0, 0, 0), "scale": (1, 1, 1),
+         "rotation_mode": 'AXIS_ANGLE', "rotation": (1.0, 0, 0, 1)})[1]
+    check(near(list(values), list(turn)),
+          "un modo de rotacion se convierte bien en otro")
+    purge(bpy)
+
+
+def parts_of_an_instant(bpy):
+    section("P5c-03: mensajes por instante (AC-F5C-07)")
+    from multi_user import live_sync
+    purge(bpy)
+    obj = rig(bpy, "rig", bones=[f"h{index}" for index in range(10)])
+    pose_both(bpy, obj)
+    transform = live("transform")
+    for wanted, sizes in ((1, [10]), (2, [5, 5]), (3, [4, 4, 2]),
+                          (4, [3, 3, 3, 1])):
+        wire = Wire(live_sync)
+        with mock.patch.object(transform, "MESSAGES_PER_UPDATE", wanted):
+            live("pose").HostPoseStreamer().tick(wire)
+        wire.engine._drain_inbox()
+        check([len(m["bones"]) for m in wire.sent if m["action"] == "update"]
+              == sizes and len(keys(obj)) == 90, f"con {wanted}: {sizes}")
+        wire.engine._reset_clients()
+    purge(bpy)
+
+
+def other_add_on(bpy):
+    section("P5c-03: otra version del add-on (AC-F5C-25)")
+    from multi_user import live_sync
+    from multi_user.utils import get_version
+    ours = {"version": get_version(), "format": live_sync.FORMAT}
+    for name, greeting, warned, shown in (
+            ("la misma", hello(**ours), False, True),
+            ("otra version", hello(format=ours["format"], version="0.9"),
+             "0.9", True),
+            ("otro formato", hello(version=ours["version"], format=99),
+             "99", False),
+            ("sin saludo", None, "older", False)):
+        purge(bpy)
+        obj = empty(bpy, "cosa")
+        engine = live_sync.LiveSyncEngine()
+        engine.receiver = SimpleNamespace(inbox=queue.Queue())
+        if greeting:
+            engine.receiver.inbox.put(greeting)
+        engine.receiver.inbox.put(object_message("update"))
+        engine._drain_inbox()
+        check(bool(engine._notice) == bool(warned)
+              and (not warned or warned in engine._notice
+                   and ours["version"] in engine._notice),
+              f"{name}: {'avisa con las dos' if warned else 'no avisa'}")
+        check(bool(keys(obj)) == shown, f"{name}: "
+              f"{'se ve en vivo' if shown else 'no aplica nada en vivo'}")
+        engine._notice = None
+        if greeting:
+            engine.receiver.inbox.put(greeting)
+        engine._drain_inbox()
+        check(engine._notice is None, f"{name}: un solo aviso")
+        engine._reset_clients()
+    purge(bpy)
+
+    # Through the sockets
+    transport = live("transport")
+    broadcaster = transport.LiveSyncBroadcaster(0, hello())
+    broadcaster.start()
+    receiver = transport.LiveSyncReceiver(
+        "127.0.0.1", broadcaster._listener.getsockname()[1])
+    receiver.start()
+    try:
+        check(receiver.inbox.get(timeout=5) == hello(),
+              "el saludo es lo primero que llega")
+        limit = time.monotonic() + 5  # it is counted just after sending it
+        while not broadcaster.joined and time.monotonic() < limit:
+            time.sleep(0.01)
+        check(broadcaster.joined == 1, "y el Host sabe que ha entrado")
+    finally:
+        broadcaster.stop()
+        receiver.stop()
+
+
+def back_at_once(bpy):
+    section("P5c-03: el keyframe temporal vuelve al momento (AC-F5C-09)")
+    from multi_user import live_sync
+    for frames in ((), (1, 20)):
+        label = "con Action" if frames else "sin Action"
+        purge(bpy)
+        obj = empty(bpy, "cosa", *frames)
+        before = keys(obj)
+        if frames:
+            obj.animation_data.action.uuid = "a1"
+        wire = Wire(live_sync)
+        engine = wire.engine
+        for action in ("start", "update"):
+            wire.broadcast(object_message(action))
+        engine._drain_inbox()
+        during = keys(obj)
+        engine.cleanup()
+        gone = keys(obj)
+        engine._drain_inbox()
+        check(gone == before and near(sorted(keys(obj).items()),
+                                      sorted(during.items())),
+              f"{label}: tras un Ctrl+Z, sin esperar al Host")
+        if frames:
+            for curve in curves_of(obj):
+                points = curve.keyframe_points
+                for point in [p for p in points if abs(p.co.x - 5) < 1e-3]:
+                    points.remove(point)
+            with mock.patch.object(live_sync, "engine", engine):
+                live_sync.invalidate_overlays("llega", {"a1"})
+            engine._drain_inbox()
+            check(5 in [round(p.co.x) for p in curves_of(obj)[0]
+                        .keyframe_points], f"{label}: tras llegar la Action")
+        wire.broadcast(object_message("end"))
+        engine._drain_inbox()
+        engine.cleanup()
+        engine._drain_inbox()
+        check(keys(obj).keys() == before.keys() and not engine.clients[
+            "object_transform"].pending(), f"{label}: y si acabo, no vuelve")
+
+        # The connection was lost, and the end with it
+        for action in ("start", "update"):
+            wire.broadcast(object_message(action))
+        engine._drain_inbox()
+        wire.broadcast(hello())
+        engine._drain_inbox()
+        check(keys(obj).keys() == before.keys() and engine.clients[
+            "object_transform"].state == live_sync.IDLE,
+              f"{label}: al reconectar no queda ninguno perdido")
+    purge(bpy)
+
+
+def channel_off(bpy):
+    section("P5c-03: apagar Pose Live Sync en el Host")
+    from multi_user import live_sync
+    purge(bpy)
+    obj = empty(bpy, "cosa")
+    bpy.context.view_layer.update()
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    wire = Wire(live_sync)
+    host = live_sync.LiveSyncEngine()
+    host.broadcaster, host._is_host = wire, True
+    enabled = [True]
+    with mock.patch.object(host, "_sync_transport", lambda: True), \
+            mock.patch.object(host, "_runtime_settings", lambda:
+                              SimpleNamespace(pose_live_sync=enabled[0])):
+        host._tick()
+        wire.engine._drain_inbox()
+        shown = bool(keys(obj))
+        enabled[0] = False
+        host._tick()
+        wire.engine._drain_inbox()
+    check(shown and not keys(obj), "el Cliente retira el keyframe temporal")
+    purge(bpy)
+
+
+def channel_recovers(bpy):
+    section("P5c-03: el canal se recupera solo (AC-F5C-34)")
+    import socket
+    from multi_user import live_sync
+    busy = socket.socket()
+    busy.bind(("0.0.0.0", 0))
+    busy.listen(1)
+    port = busy.getsockname()[1]
+    clock = [100.0]
+    for host in (True, False):
+        engine = live_sync.LiveSyncEngine()
+        side = "Host" if host else "Cliente"
+        with mock.patch.object(engine, "_endpoint_for_session",
+                               lambda: (host, "127.0.0.1", port)), \
+                mock.patch.object(live_sync, "time", SimpleNamespace(
+                    monotonic=lambda: clock[0])), \
+                mock.patch.object(live_sync.logging, "warning") as warning:
+            if host:
+                tried = []
+                for _ in range(20):
+                    clock[0] += 1
+                    with mock.patch.object(
+                            live_sync, "LiveSyncBroadcaster",
+                            side_effect=live_sync.LiveSyncBroadcaster) as made:
+                        engine._sync_transport()
+                    tried.append(made.called)
+                check(sum(tried) == 4, "puerto ocupado: reintenta cada 5 s")
+                check(warning.call_count == 1, "con un solo aviso")
+                busy.close()
+                clock[0] += 5
+                check(engine._sync_transport(), "y al quedar libre, abre")
+            else:
+                engine._sync_transport()
+            end = engine.broadcaster or engine.receiver
+            check(engine._sync_transport()
+                  and end is (engine.broadcaster or engine.receiver),
+                  f"{side}: mientras funciona no se toca")
+            with mock.patch.object(type(end), "alive", False):
+                engine._sync_transport()
+            new = engine.broadcaster or engine.receiver
+            check(new is not None and new is not end and new.alive,
+                  f"{side}: si su hilo muere, abre otro")
+            engine.shutdown()
+
+
+def falling_behind(bpy):
+    section("P5c-03: un Cliente que no da abasto")
+    from multi_user import interaction_registry, live_sync
+    adapter = live("adapter")
+
+    def update(frame, *bones):
+        return {"channel": adapter.CHANNEL, "action": "update",
+                "armature_uuid": "cosa", "frame": frame, "bones": [
+                    {"bone_name": bone, "location": (frame, 2, 3),
+                     "rotation_mode": "XYZ", "rotation": (0, 0, 0),
+                     "scale": (1, 1, 1)} for bone in bones]}
+
+    batch = [update(5, "uno", "dos"), pose_message("end", bone="tres"),
+             update(6, "uno"), update(7, "uno")]
+    left = live_sync.LiveSyncEngine._coalesce(batch)
+    check([(m["action"], m["bone_name"], m["frame"]) for m in left]
+          == [("update", "dos", 5), ("end", "tres", 5), ("update", "uno", 7)],
+          "de cada hueso, solo lo ultimo, y en orden")
+    check(live_sync.LiveSyncEngine._coalesce(left) == left,
+          "ya repartido, se queda igual")
+    check(interaction_registry.split(update(5, "uno"), {
+        ("pose", "cosa", "uno")}) == [], "lo sustituido ni se reparte")
+
+    # As they come through the socket
+    transport = live("transport")
+    whole = [transport.Replacing(update(frame, "uno", "dos"))
+             for frame in (1, 2, 3)]
+    other = transport.Replacing(update(4, "tres"))
+    other.number = 8
+    raw = b"".join(map(transport.encode_message, [
+        *whole[:2], pose_message("end", bone="uno"), other, whole[2]]))
+    check(transport.FrameDecoder().feed(raw)[0]["bones"][0]["location"]
+          == [1, 2, 3], "se pueden leer todos")
+    kept = transport.FrameDecoder(keep=True).feed(raw)
+    with mock.patch.object(live_sync, "decode_message",
+                           wraps=transport.decode_message) as decoded:
+        read = live_sync.LiveSyncEngine._read(kept)
+    check([(m["action"], m["frame"]) for m in read]
+          == [("end", 5), ("update", 4), ("update", 3)]
+          and decoded.call_count == 2, "los sustituidos ni se leen")
+    check(live_sync.LiveSyncEngine._read([b"=\0\0\0\1roto", other]) == [other],
+          "uno roto no estropea los otros")
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1032,7 +1484,10 @@ def main():
                  dragged_away, selection_kept, nodes_with_default_names,
                  nothing_selected, final_without_animation,
                  incoming_action, dragging_waits, applying_rests,
-                 elastic_period, odd_names):
+                 elastic_period, odd_names,
+                 several_armatures, exact_turns, parts_of_an_instant,
+                 other_add_on, back_at_once, channel_off, channel_recovers,
+                 falling_behind):
         try:
             test(bpy)
         except Exception:

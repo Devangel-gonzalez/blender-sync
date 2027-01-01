@@ -78,6 +78,11 @@ def moved_by_hand(current, last, animated) -> bool:
         if name == "rotation":
             # Both signs are the same rotation
             now = now if now.dot(before) >= 0 else -now
+            # And a whole turn is not seen in a matrix
+            now = [*now, *current.get("rotation", ())]
+            before = [*before, *last.get("rotation", ())]
+            if len(now) != len(before):
+                return True
         if any(abs(a - b) > 1e-5 for a, b in zip(now, before)):
             return True
     return False
@@ -968,12 +973,7 @@ def load_modifiers(dumped_modifiers: list, modifiers: bpy.types.bpy_prop_collect
 
 def dump_pose_bone(bone: bpy.types.PoseBone) -> dict:
     dumper = Dumper()
-    if bone.rotation_mode == "QUATERNION":
-        rotation = "rotation_quaternion"
-    elif bone.rotation_mode == "AXIS_ANGLE":
-        rotation = "rotation_axis_angle"
-    else:
-        rotation = "rotation_euler"
+    rotation = rotation_channel(bone)
     dumper.include_filter = [
         "rotation_mode",
         "location",
@@ -1034,6 +1034,34 @@ def load_transform(data: dict, datablock: bpy.types.Object):
         datablock.matrix_parent_inverse = mathutils.Matrix(
             transform["matrix_parent_inverse"])
         datablock.matrix_basis = mathutils.Matrix(transform["matrix_basis"])
+        load_rotation(datablock, transform.get("rotation"))
+
+
+def rotation_values(datablock) -> list:
+    """The rotation as it is stored: a matrix does not tell 270 degrees from
+    -90, nor how many turns there are."""
+    return list(getattr(datablock, rotation_channel(datablock)))
+
+
+def rotation_channel(datablock) -> str:
+    if datablock.rotation_mode == "QUATERNION":
+        return "rotation_quaternion"
+    if datablock.rotation_mode == "AXIS_ANGLE":
+        return "rotation_axis_angle"
+    return "rotation_euler"
+
+
+def load_rotation(datablock, values):
+    """Only if it is the one of the matrix, which also has the delta rotation,
+    and that one is not sent."""
+    channel = rotation_channel(datablock)
+    if values is None or len(values) != len(getattr(datablock, channel)):
+        return
+    before, placed = rotation_values(datablock), datablock.matrix_basis.copy()
+    setattr(datablock, channel, values)
+    if any(abs(a - b) > 1e-4 for row, known in zip(
+            datablock.matrix_basis, placed) for a, b in zip(row, known)):
+        setattr(datablock, channel, before)
 
 
 def dump_settings(datablock: bpy.types.Object) -> dict:
@@ -1085,6 +1113,7 @@ def dump_settings(datablock: bpy.types.Object) -> dict:
         "matrix_basis",
     ]
     data["transforms"] = dumper.dump(datablock)
+    data["transforms"]["rotation"] = rotation_values(datablock)
     dumper.include_filter = [
         "show_shadows",
     ]
@@ -1173,7 +1202,8 @@ def without_held(last: dict, current: dict) -> dict:
                 and moved_by_hand(current["transforms"], kept, animated)):
         current["transforms"] = dict(
             current["transforms"],
-            **{key: kept[key] for key in ("matrix_basis", "matrix_local")
+            **{key: kept[key] for key in ("matrix_basis", "matrix_local",
+                                          "rotation")
                if key in kept})
 
     if "pose" in current and "pose" in last:

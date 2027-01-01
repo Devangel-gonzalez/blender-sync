@@ -34,7 +34,7 @@ from replication.interface import session
 from .. import interaction_registry, shared_data
 from ..bl_types.bl_action import load_fcurve
 from .adapter import IDLE, INTERACTING, RESOLVING, ClientAdapter
-from .transform import MATRIX_EPSILON, channel_values, rotation_path
+from .transform import CHANNELS, MATRIX_EPSILON, channel_values, rotation_path
 
 # D-60: name prefix for the local, never-published temporary Action created
 # when what is edited has no usable (governing) Action/slot.
@@ -330,6 +330,10 @@ class OverlayApplier(ClientAdapter):
         # a leftover in flight, not a late join, and must not resurrect the
         # overlay: nothing would ever clean it up again.
         self._ended = set()
+        # key -> last update received, and the keys whose overlay something
+        # else than the Host has removed: they are shown again at once.
+        self._last = {}
+        self._removed = {}
         # uuid -> Place, only while the messages that arrived together are
         # applied. Nothing else can remove a curve then.
         self._places = None
@@ -601,11 +605,11 @@ class OverlayApplier(ClientAdapter):
         if item is None:
             return
 
-        # A payload carries either the raw rotation channels or, from an older
-        # Host build, only matrix_basis. Either is enough to write the overlay.
-        if not message.get("matrix_basis") and message.get("rotation") is None:
+        if any(message.get(field) is None for field in CHANNELS):
             return
 
+        self._last[key] = message
+        self._removed.pop(key, None)
         self._write(edit, item, int(message.get("frame", edit.frame)), message)
 
     def _on_end(self, key, message):
@@ -613,6 +617,8 @@ class OverlayApplier(ClientAdapter):
         # overlay to tear down: a viewer that joined late still has to know the
         # stream is over, so the updates still in flight do not resurrect it.
         self._ended.add(key)
+        self._last.pop(key, None)
+        self._removed.pop(key, None)
 
         edit = self._edits.pop(key, None)
         if edit is None:
@@ -635,8 +641,8 @@ class OverlayApplier(ClientAdapter):
 
     def _write(self, edit, item, frame: int, message: dict):
         """Key the message, touching only what is not already like that."""
-        shown = [frame, item.rotation_mode] + [message.get(field) for field in (
-            "location", "rotation_mode", "rotation", "scale", "matrix_basis")]
+        shown = [frame, item.rotation_mode] + [
+            message[field] for field in CHANNELS]
         now = time.monotonic()
         if (shown == edit.shown and now - edit.checked < CHECK_INTERVAL
                 and edit.target == self._target_now(edit)):
@@ -744,7 +750,18 @@ class OverlayApplier(ClientAdapter):
 
     # -- teardown --------------------------------------------------------- #
 
+    def pending(self):
+        removed, self._removed = self._removed, {}
+        return [self._last[key] for key in removed if key in self._last]
+
+    def reset(self):
+        self.cleanup()
+        self._ended.clear()
+        self._last.clear()
+        self._removed.clear()
+
     def cleanup(self):
+        self._removed.update(dict.fromkeys(self._edits))
         for edit in list(self._edits.values()):
             self._restore(edit)
         self._edits.clear()
@@ -786,9 +803,8 @@ class OverlayApplier(ClientAdapter):
         the viewer, and how the bone could lose all of them. cleanup() is wrong
         here precisely because it restores.
 
-        Nothing is lost by dropping: the Host re-sends the transforms within
-        one heartbeat, so the overlay is rebuilt from live data in a fraction
-        of a second.
+        Nothing is lost by dropping: the last update received is applied again
+        right after, without waiting for the Host.
 
         The overlays written elsewhere are kept, also those in a temporary
         Action (AC-F5C-30). Their keyframes are still there, and only the
@@ -796,6 +812,7 @@ class OverlayApplier(ClientAdapter):
         """
         dropped = [edit for edit in self._edits.values()
                    if actions is None or self._written_in(edit, actions)]
+        self._removed.update(dict.fromkeys(edit.key for edit in dropped))
         for edit in dropped:
             self._forget(edit)
         if actions is None:

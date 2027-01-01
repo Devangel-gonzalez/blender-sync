@@ -823,6 +823,9 @@ def test_interaction_registry_blender():
     inbox = queue.Queue()
     engine._rest = lambda took: None  # each message is applied at once
     engine.receiver = types.SimpleNamespace(inbox=inbox)
+    inbox.put({
+        "channel": live_sync.CHANNEL, "action": "hello",
+        "version": "1.0.0", "format": live_sync.FORMAT})
 
     base = {"channel": "live_sync", "action": "update", "armature_uuid": "a", "bone_name": "b"}
     inbox.put(dict(base))  # legacy pose
@@ -930,7 +933,7 @@ def _vp17_capture(bpy, live_sync):
     sent = []
 
     class _FakeBroadcaster:
-        client_count = 1
+        client_count = joined = 1
 
         def broadcast(self, message):
             sent.append(dict(message))
@@ -979,7 +982,12 @@ def test_vp17_pose_capture_blender():
 
     from multi_user import live_sync
 
+    from multi_user import interaction_registry
     messages = _vp17_capture(bpy, live_sync)
+    check(not any("matrix_basis" in str(m) for m in messages),
+          "D-62: matrix_basis ya no viaja")
+    # D-62: un update lleva todos los huesos de un instante
+    messages = [one for m in messages for one in interaction_registry.split(m)]
     actions = [m.get("action") for m in messages]
     check("start" in actions and "update" in actions and "end" in actions,
           "VP-17: la captura contiene start/update/end")
@@ -989,7 +997,7 @@ def test_vp17_pose_capture_blender():
     mandatory = {
         "start": {"channel", "action", "armature_uuid", "bone_name", "frame"},
         "update": {"channel", "action", "armature_uuid", "bone_name", "frame",
-                   "matrix_basis", "location", "rotation_mode", "rotation", "scale"},
+                   "location", "rotation_mode", "rotation", "scale"},
         "end": {"channel", "action", "armature_uuid", "bone_name", "frame", "is_cancelled"},
     }
     ok_fields = True

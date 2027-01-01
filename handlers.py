@@ -29,7 +29,7 @@ from replication.interface import session
 from . import client_undo, live_sync, shared_data, utils
 from .bl_types.bl_action import animated_paths
 from .bl_types.bl_image import packed_looks_unchanged
-from .bl_types.bl_object import keeping_pose
+from .bl_types.bl_object import keeping_pose, rotation_values
 from .bl_types.edits import edits
 
 # Throttles the depsgraph-batch diagnostic in on_scene_update to one line per
@@ -540,6 +540,24 @@ def report(datablock):
             publish_edits, first_interval=FRAME_SETTLE_TIME)
 
 
+def report_released():
+    """Have the bones just deselected compared with their last commit.
+
+    Blender may tell an edit only once its bone is not selected any more, when
+    both are quick, and nothing says how long it takes. What counts is how the
+    bone is when it is deselected."""
+    if not session or session.state != STATE_ACTIVE:
+        return
+    for uuid, bones in live_sync.released().items():
+        node = session.repository.graph.get(uuid)
+        try:
+            if node and node.instance:
+                report(node.instance)
+                _posed.setdefault(uuid, set()).update(bones)
+        except ReferenceError:
+            logging.debug(f"Reference error {uuid}")
+
+
 def publish_edits():
     """Timer: send the reported objects that were edited, not only posed or
     moved, comparing them in short steps."""
@@ -794,7 +812,7 @@ def keep_received(*_):
             and not live_sync.is_host()):
         client_undo.note_operators(finished_operators())
         client_undo.note_live()
-        # The temporary keyframes come back with the next live update
+        # The temporary keyframes come back right after
         live_sync.cleanup()
         for _ in range(2):
             bpy.ops.ed.undo_push(message="Multiuser")
@@ -898,8 +916,9 @@ def only_animated(node) -> bool:
                       or animation.drivers):
         return True
     transforms = (node.data or {}).get('transforms') or {}
-    return transforms.get('matrix_basis') == [
+    return (transforms.get('matrix_basis') == [
         list(row) for row in obj.matrix_basis]
+            and transforms.get('rotation') == rotation_values(obj))
 
 
 @persistent

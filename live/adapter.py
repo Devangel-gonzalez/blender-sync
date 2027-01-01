@@ -31,6 +31,12 @@ handlers as a commit of the datablock (the durable hand-off of the contract).
 
 CHANNEL = "live_sync"
 
+# Goes up each time that what travels changes. The first thing that a Client
+# receives is this number and the version of the add-on of the Host: it applies
+# nothing if the number is not its own (SRS 5.7).
+FORMAT = 2
+GREETING = "hello"
+
 IDLE = "IDLE"
 INTERACTING = "INTERACTING"
 RESOLVING = "RESOLVING"
@@ -47,6 +53,10 @@ class HostAdapter:
         """Look for changes, and broadcast them. Called at every tick."""
         raise NotImplementedError
 
+    def stop(self, broadcaster):
+        """Send nothing more, and tell the viewers so."""
+        self.reset()
+
     def reset(self):
         """Forget what was being sent."""
         self.state = IDLE
@@ -54,6 +64,11 @@ class HostAdapter:
     def is_live(self, datablock) -> bool:
         """Whether what is sent now is the transform of this datablock."""
         return False
+
+    def released(self) -> dict:
+        """Bones deselected since the last call: uuid of their armature ->
+        names."""
+        return {}
 
 
 class ClientAdapter:
@@ -66,8 +81,18 @@ class ClientAdapter:
         raise NotImplementedError
 
     def cleanup(self):
-        """Take back all that is shown, leaving everything as it was."""
+        """Take back all that is shown, leaving everything as it was. It is
+        shown again as soon as `pending` is asked for."""
         self.state = IDLE
+
+    def pending(self) -> list:
+        """What was taken back and the Host is still sending: the last message
+        of each thing, to be applied again."""
+        return []
+
+    def reset(self):
+        """Take back all that is shown, for good."""
+        self.cleanup()
 
     def invalidate_overlays(self, reason: str, actions=None):
         """The final data has arrived: forget what was shown over it, without

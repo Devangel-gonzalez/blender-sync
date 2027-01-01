@@ -135,7 +135,7 @@ def temp_obj_actions(bpy):
 class _FakeBroadcaster:
     def __init__(self):
         self.sent = []
-        self.client_count = 1
+        self.client_count = self.joined = 1
 
     def broadcast(self, message):
         self.sent.append(message)
@@ -197,6 +197,7 @@ def test_host_streamer(bpy, live_sync):
     check(len(starts) == 1 and starts[0]["kind"] == "object_transform"
           and starts[0]["object_uuid"] == "uuid-host",
           "AC-F1C-02: start con kind/object_uuid")
+    updates = [one for m in updates for one in m["objects"]]
     check(len(updates) >= 1 and updates[0]["object_uuid"] == "uuid-host"
           and "location" in updates[0] and "rotation_mode" in updates[0],
           "AC-F1C-02: update lleva canales de objeto")

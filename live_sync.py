@@ -42,10 +42,12 @@ from replication.interface import session
 
 
 from . import interaction_registry
-from .live.adapter import CHANNEL, IDLE, INTERACTING
+from .live.adapter import CHANNEL, FORMAT, GREETING, IDLE, INTERACTING
 from .live.transform import (dragging_keyframes, interactive_transform_active,
                              matrices_equal)
-from .live.transport import LiveSyncBroadcaster, LiveSyncReceiver
+from .live.transport import (LiveSyncBroadcaster, LiveSyncReceiver,
+                             decode_message, replaced_by)
+from .utils import get_version
 
 PORT_OFFSET = 1
 
@@ -58,6 +60,7 @@ FRAME_DRAIN_TIMEOUT = 0.25
 # selected, it would do nothing else. What takes less than QUICK, as some bones,
 # never waits, and nothing waits longer than LONGEST_REST.
 APPLY_SHARE, QUICK, LONGEST_REST = 1 / 3, 0.005, 0.1
+RETRY_INTERVAL = 5.0  # to open the channel again, if its port is not free
 
 
 def is_host() -> bool:
@@ -90,6 +93,13 @@ class LiveSyncEngine:
         self._last_frame_drain = 0.0
         self._batch = []  # what has arrived and is not applied yet
         self._rest_until = 0.0  # what only moves waits until then
+        self._retry_at = None  # when to try to open the channel again
+        # Of the Host, for a Client: the format of its messages, None until it
+        # is known, and what has to be told to the user about its add-on.
+        self._host_format = None
+        self._warned = None
+        self._notice = None
+        self._restart = False  # the connection is a new one
 
     # -- transport -------------------------------------------------------- #
 
@@ -112,6 +122,10 @@ class LiveSyncEngine:
         if endpoint is None:
             if self._endpoint is not None:
                 self.shutdown()
+            self._retry_at = self._warned = None
+            return False
+
+        if self._retry_at and time.monotonic() < self._retry_at:
             return False
 
         is_host, address, port = endpoint
@@ -130,23 +144,27 @@ class LiveSyncEngine:
         )
         try:
             if is_host:
-                self.broadcaster = LiveSyncBroadcaster(port)
+                self.broadcaster = LiveSyncBroadcaster(port, {
+                    "channel": CHANNEL, "action": GREETING,
+                    "version": get_version(), "format": FORMAT})
                 self.broadcaster.start()
             else:
                 self.receiver = LiveSyncReceiver(address, port)
                 self.receiver.start()
         except OSError as e:
-            logging.warning(
-                f"Live Sync: transport unavailable on {address}:{port} ({e})"
-            )
+            if self._retry_at is None:
+                logging.warning(
+                    f"Live Sync: transport unavailable on {address}:{port} "
+                    f"({e}). Trying again every {RETRY_INTERVAL:.0f} s")
             self.shutdown()
+            self._retry_at = time.monotonic() + RETRY_INTERVAL
             return False
+        self._retry_at = None
         return True
 
     def _transport_alive(self) -> bool:
-        if self._is_host:
-            return self.broadcaster is not None and self.broadcaster._thread is not None
-        return self.receiver is not None and self.receiver._thread is not None
+        end = self.broadcaster if self._is_host else self.receiver
+        return end is not None and end.alive
 
     # -- main loop -------------------------------------------------------- #
 
@@ -179,21 +197,25 @@ class LiveSyncEngine:
                 if enabled:
                     host.tick(self.broadcaster)
                 elif host.state != IDLE:
-                    host.reset()
-        else:
-            if (time.monotonic() - self._last_frame_drain
-                    > FRAME_DRAIN_TIMEOUT):
-                self._drain_inbox()
-            if not enabled and not dragging_keyframes():
-                for client in self.clients.values():
-                    if client.state != IDLE:
-                        client.cleanup()
+                    host.stop(self.broadcaster)
+            return
+
+        if not enabled:
+            self._collect()
+            self._batch.clear()
+            if not dragging_keyframes():
+                self._reset_clients()
+        elif (time.monotonic() - self._last_frame_drain
+                > FRAME_DRAIN_TIMEOUT):
+            self._drain_inbox()
+        self._tell()
 
     def apply_with_frame(self):
         """Apply what has arrived right before the playback evaluates the next
         frame. Between two frames, the one on screen would be evaluated and
         drawn again with another pose, which is seen as a flicker."""
-        if self.receiver is not None:
+        if self.receiver is not None and getattr(
+                self._runtime_settings(), "pose_live_sync", False):
             self._last_frame_drain = time.monotonic()
             self._drain_inbox()
 
@@ -201,12 +223,18 @@ class LiveSyncEngine:
         """Apply what has arrived, unless the user of this Client is dragging
         keyframes: it is then kept, and applied when they are released."""
         self._collect()
-        if not self._batch or dragging_keyframes():
+        if dragging_keyframes():
             return
-        if time.monotonic() < self._rest_until and all(
+        if self._restart:
+            self._reset_clients()
+        again = [message for client in self.clients.values()
+                 for message in client.pending()]
+        if not again and time.monotonic() < self._rest_until and all(
                 message.get("action") == "update" for message in self._batch):
             return
-        batch, self._batch = self._batch, []
+        batch, self._batch = self._coalesce(again + self._batch), []
+        if not batch:
+            return
         start = time.monotonic()
 
         kinds = [interaction_registry.message_kind(m) for m in batch]
@@ -236,8 +264,7 @@ class LiveSyncEngine:
                 LONGEST_REST, took * (1 / APPLY_SHARE - 1))
 
     def _collect(self):
-        """Take what has arrived, keeping only the newest update of each thing.
-        The start and end signals keep their order."""
+        """Take what has arrived, one message for each thing."""
         inbox, arrived = self.receiver.inbox, []
         for _ in range(inbox.qsize()):
             try:
@@ -245,24 +272,92 @@ class LiveSyncEngine:
             except queue.Empty:
                 break
 
-        # D-55: the InteractionRegistry is the allow-list for live kinds.
-        # Legacy pose messages (no "kind") are accepted as pose; unknown or
-        # inactive kinds are dropped here, before coalescing and before
-        # the applier, so they can never create an overlay or touch the graph.
-        arrived = [m for m in arrived if interaction_registry.accepts(m)]
-        if not arrived:
-            return
-        batch = self._batch + arrived
+        fresh = []
+        for message in self._read(arrived):
+            if not isinstance(message, dict):
+                continue
+            if (message.get("channel") == CHANNEL
+                    and message.get("action") == GREETING):
+                self._greet(message)
+                fresh.clear()
+                continue
+            # D-55: the InteractionRegistry is the allow-list for live kinds.
+            # Legacy pose messages (no "kind") are accepted as pose; unknown or
+            # inactive kinds are dropped here, before coalescing and before
+            # the applier, so they can never create an overlay or touch the
+            # graph.
+            if not interaction_registry.accepts(message):
+                continue
+            if self._host_format is None:
+                self._greet({})  # an add-on from before there was a greeting
+            if self._host_format == FORMAT:
+                fresh.append(message)
+        if fresh:
+            self._batch = self._coalesce(self._batch + fresh)
 
-        entities = []
-        for message in batch:
-            kind = interaction_registry.message_kind(message)
-            entities.append(
-                (kind, interaction_registry.entity_key(kind, message)))
-        updates = [m.get("action") == "update" for m in batch]
-        newest = {entity: i for i, entity in enumerate(entities) if updates[i]}
-        self._batch = [m for i, m in enumerate(batch)
-                       if not updates[i] or newest[entities[i]] == i]
+    @staticmethod
+    def _read(arrived: list) -> list:
+        """Read those that came as they were sent, but for the replaced."""
+        seen, messages = set(), []
+        for message in reversed(arrived):
+            if isinstance(message, bytes):
+                if replaced_by(message) in seen:
+                    continue
+                seen.add(replaced_by(message))
+                try:
+                    message = decode_message(message)
+                except ValueError as e:
+                    logging.info(f"Live Sync: bad message ignored ({e!r})")
+                    continue
+            messages.append(message)
+        messages.reverse()
+        return messages
+
+    @staticmethod
+    def _coalesce(batch: list) -> list:
+        """One message for each thing, and only the newest update of each. The
+        start and end signals keep their order."""
+        seen, parts = set(), []
+        for message in reversed(batch):
+            parts.append(interaction_registry.split(
+                message, seen if message.get("action") == "update" else None))
+        return [message for part in reversed(parts) for message in part]
+
+    # -- the add-on of the Host ------------------------------------------- #
+
+    def _greet(self, message: dict):
+        """The Client has just connected, or connected again: what it was
+        showing may have ended meanwhile."""
+        self._restart = True
+        self._batch.clear()
+        # 0, for those that do not say it, is never the current one
+        self._host_format = message.get("format") or 0
+        theirs = str(message.get("version") or "older"), self._host_format
+        ours = get_version(), FORMAT
+        if theirs == ours or theirs == self._warned:
+            return
+        self._warned = theirs
+        self._notice = (
+            f"Host: {theirs[0]} (live format {theirs[1] or 'unknown'}). "
+            f"This Client: {ours[0]} (live format {ours[1]}). "
+            + ("Install the same version on both."
+               if theirs[1] == FORMAT else
+               "You can stay in the session, but what the Host is editing is "
+               "not shown live until both have the same version."))
+        logging.warning(f"Live Sync: different add-ons. {self._notice}")
+
+    def _tell(self):
+        """Show the notice. Never from a handler: a dialog cannot be opened
+        while Blender evaluates the scene."""
+        notice, self._notice = self._notice, None
+        if notice is None or bpy.app.background:
+            return
+        window = bpy.context.window_manager.windows[0]
+        with bpy.context.temp_override(window=window):
+            bpy.ops.wm.session_notify_user(
+                'INVOKE_DEFAULT', icon='WARNING',
+                title="The Host has another version of the add-on",
+                message=notice)
 
     @staticmethod
     def _runtime_settings():
@@ -274,14 +369,19 @@ class LiveSyncEngine:
     # -- teardown --------------------------------------------------------- #
 
     def cleanup(self):
-        """Take back all that is shown in this Client."""
+        """Take back all that is shown in this Client, for a moment."""
         for client in self.clients.values():
             client.cleanup()
+
+    def _reset_clients(self):
+        self._restart = False
+        for client in self.clients.values():
+            client.reset()
 
     def shutdown(self):
         for host in self.hosts.values():
             host.reset()
-        self.cleanup()
+        self._reset_clients()
 
         if self.broadcaster is not None:
             self.broadcaster.stop()
@@ -291,6 +391,7 @@ class LiveSyncEngine:
             self.receiver = None
 
         self._batch.clear()
+        self._host_format = self._notice = None
         self._endpoint = None
         self._is_host = False
 
@@ -314,6 +415,16 @@ def is_live(datablock) -> bool:
                for host in engine.hosts.values())
 
 
+def released() -> dict:
+    """Bones that the Host has deselected since the last call: uuid of their
+    armature -> names."""
+    bones = {}
+    if is_host():
+        for host in engine.hosts.values():
+            bones.update(host.released())
+    return bones
+
+
 def untouched() -> set:
     """Keys of what is where the live channel left it: nobody has moved it in
     this Client since then."""
@@ -322,7 +433,8 @@ def untouched() -> set:
 
 
 def cleanup():
-    """Take back all that the live channel shows in this Client."""
+    """Take back all that the live channel shows in this Client. It is shown
+    again at the next tick."""
     engine.cleanup()
 
 

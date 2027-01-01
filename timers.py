@@ -142,6 +142,11 @@ class LiveSyncTimer(Timer):
 
     def execute(self):
         live_sync.tick()
+        try:
+            handlers.report_released()
+        except Exception as e:
+            # It would end the session: see Timer.main
+            logging.debug(f"Cannot report what is deselected: {e!r}")
 
     def unregister(self):
         live_sync.shutdown()

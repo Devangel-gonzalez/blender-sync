@@ -226,26 +226,36 @@ def test_wire_format(live_sync):
     check(rest == [{"a": 1}, {"b": 2}], "split delivery reassembles")
 
 
-def test_matrix_roundtrip(mathutils, live_sync):
-    section("Matrix serialization")
+def test_long_message_roundtrip(live_sync):
+    section("Long messages")
 
-    original = mathutils.Matrix.Translation((1.5, -2.25, 3.0)) @ mathutils.Matrix.Rotation(
-        0.7, 4, "Y"
-    )
-    rows = live("transform").matrix_to_lists(original)
-    check(isinstance(rows, list) and len(rows) == 4, "serializes to 4 rows")
-    check(all(len(r) == 4 for r in rows), "each row has 4 components")
+    message = {"channel": "live_sync", "action": "update", "bones": [
+        {"bone_name": f"Bone.{i:03}", "location": [i / 7, 0.0, 0.0],
+         "rotation_mode": "QUATERNION", "rotation": [1.0, 0.0, 0.0, 0.0],
+         "scale": [1.0, 1.0, 1.0]} for i in range(238)]}
+    blob = live("transport").encode_message(message)
+    check(len(blob) < 25_000, f"238 bones take {len(blob)} bytes")
+    decoder = live_sync.FrameDecoder() if hasattr(
+        live_sync, "FrameDecoder") else live("transport").FrameDecoder()
+    check(decoder.feed(blob[:100]) == [], "half a message waits")
+    check(decoder.feed(blob[100:]) == [message], "and it survives the round-trip")
+    import zlib
+    bomb = zlib.compress(b'{"a":"' + b"0" * (3 * 1024 * 1024) + b'"}')
+    for bad in (b"garbage", bomb):
+        try:
+            live("transport").decode_message(bad)
+            refused = False
+        except ValueError:
+            refused = True
+        check(refused, "what cannot be read is refused")
 
-    restored = live("transform").matrix_from_lists(rows)
-    check(
-        live_sync.matrices_equal(original, restored), "matrix survives the round-trip"
-    )
 
-    location, rotation, scale = restored.decompose()
-    check(
-        tuple(round(v, 5) for v in location) == (1.5, -2.25, 3.0),
-        "decompose recovers the translation",
-    )
+def channels(matrix):
+    """What the Host sends for this matrix."""
+    import mathutils
+    location, rotation, scale = mathutils.Matrix(matrix).decompose()
+    return {"location": tuple(location), "rotation_mode": "QUATERNION",
+            "rotation": tuple(rotation), "scale": tuple(scale)}
 
 
 def test_transport(live_sync):
@@ -315,7 +325,7 @@ def test_pose_overlay(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": matrix,
+        **channels(matrix),
     })
 
     value = keyframe_at('pose.bones["Bone"].location', 0, 30)
@@ -350,7 +360,7 @@ def test_pose_overlay(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": matrix2,
+        **channels(matrix2),
     })
     check(
         abs(keyframe_at(loc_x, 0, 30) - 9.0) < 1e-4,
@@ -362,7 +372,7 @@ def test_pose_overlay(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 40,
-        "matrix_basis": matrix2,
+        **channels(matrix2),
     })
     check(keyframe_at('pose.bones["Bone"].location', 0, 30) is None, "old frame cleared")
     check(
@@ -389,7 +399,7 @@ def test_pose_overlay(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": matrix,
+        **channels(matrix),
     })
     check(curve_count() > curve_count_before, "missing rotation/scale curves created")
     applier.apply({
@@ -431,7 +441,6 @@ def test_overwrite_and_restore(bpy, live_sync):
     original_value = existing.co.y
     original_handle_left = tuple(existing.handle_left)
 
-    identity = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
     shifted = [[1, 0, 0, 7.5], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
 
     applier.apply({
@@ -441,7 +450,7 @@ def test_overwrite_and_restore(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 50,
-        "matrix_basis": shifted,
+        **channels(shifted),
     })
 
     overwritten = point_at(50)
@@ -485,7 +494,7 @@ def test_edge_cases(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "does-not-exist", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        **channels([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
     })
     check(not applier._edits, "unknown armature ignored without tracking")
 
@@ -513,7 +522,7 @@ def test_edge_cases(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        **channels([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
     })
     action = armature.animation_data.action
     untouched = all(
@@ -539,7 +548,7 @@ def test_edge_cases(bpy, live_sync):
     applier2.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "bare-armature-uuid", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": [[1, 0, 0, 3.0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        **channels([[1, 0, 0, 3.0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
     })
     # D-60: no usable Action -> a local temporary Action carries the overlay
     # keyframe at the Host frame (the bone is no longer driven directly).
@@ -917,7 +926,7 @@ def test_update_without_start(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": matrix,
+        **channels(matrix),
     })
 
     check(
@@ -965,7 +974,7 @@ def test_client_timeline_is_never_altered(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 38,
-        "matrix_basis": matrix,
+        **channels(matrix),
     })
     check(scene.frame_current == 5, "viewer frame_current untouched by an overlay")
 
@@ -989,7 +998,7 @@ def test_client_timeline_is_never_altered(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 41,
-        "matrix_basis": matrix,
+        **channels(matrix),
     })
     check(scene.frame_current == 5, "viewer frame_current untouched by a Host scrub")
     check(keyframe_at(41) is not None, "overlay followed the Host's scrub")
@@ -1018,7 +1027,7 @@ def test_heartbeat_resends_unchanged_pose(bpy, live_sync):
     sent = []
 
     class _FakeBroadcaster:
-        client_count = 1
+        client_count = joined = 1
 
         def broadcast(self, message):
             sent.append(message)
@@ -1029,6 +1038,7 @@ def test_heartbeat_resends_unchanged_pose(bpy, live_sync):
     streamer.frame = bpy.context.scene.frame_current
     streamer._items = {
         ("test-armature-uuid", "Bone"): {
+            "name": armature.name,
             "original": armature.pose.bones["Bone"].matrix_basis.copy(),
             "sent": None,
         },
@@ -1378,7 +1388,7 @@ def test_multi_turn_rotation_is_preserved(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": identity,
+        **channels(identity),
         "location": (0.0, 0.0, 0.0),
         "rotation_mode": "XYZ",
         "rotation": (two_seventy, 0.0, 0.0),
@@ -1408,7 +1418,7 @@ def test_multi_turn_rotation_is_preserved(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 31,
-        "matrix_basis": identity,
+        **channels(identity),
     })
     # Re-resolve the curve: the frame change above ran _restore(), which removes
     # the curves the overlay had created, and _write_pose then builds new ones.
@@ -1508,8 +1518,8 @@ def test_invalidate_overlays_does_not_restore(bpy, live_sync):
     applier.apply({
         "channel": "live_sync", "action": "update",
         "armature_uuid": "test-armature-uuid", "bone_name": "Bone", "frame": 30,
-        "matrix_basis": [[1, 0, 0, 4.0], [0, 1, 0, 5.0],
-                         [0, 0, 1, 6.0], [0, 0, 0, 1]],
+        **channels([[1, 0, 0, 4.0], [0, 1, 0, 5.0],
+                         [0, 0, 1, 6.0], [0, 0, 0, 1]]),
         "location": (4.0, 5.0, 6.0),
         "rotation_mode": "XYZ",
         "rotation": (0.0, 0.0, 0.0),
@@ -1773,7 +1783,7 @@ def main():
 
         test_registration(bpy, multi_user)
         test_wire_format(live_sync)
-        test_matrix_roundtrip(mathutils, live_sync)
+        test_long_message_roundtrip(live_sync)
         test_transport(live_sync)
         test_pose_overlay(bpy, live_sync)
         test_overwrite_and_restore(bpy, live_sync)
