@@ -7,6 +7,10 @@ rest of the add-on names none, and what travels and what the Client keys is the
 same as before. A single place decides where the temporary keyframe goes, with
 an Action or without one.
 
+P5c-04: the keyframes that are dragged in the Host move in the Client, over
+the temporary ones; they stay when they are dropped, and go back when it is
+cancelled. Nothing is committed meanwhile.
+
 P5c-03: only what changes travels, in one message for each instant and
 armature, with exact turns; the Client tells if the add-on of the Host is
 another, the channel opens again by itself, and what is shown comes back at
@@ -179,7 +183,7 @@ def types_apart(bpy):
     names = {half.__name__ for half in every}
     for entry in interaction_registry.INTERACTIONS.values():
         names |= {entry["module"].rpartition(".")[2] + "\"", entry["module"],
-                  *entry["entity_key"]}
+                  *(f'"{field}"' for field in entry["entity_key"])}
     for module in (live_sync, handlers, client_undo):
         source = inspect.getsource(module)
         found = sorted(name for name in names if name in source)
@@ -1471,6 +1475,521 @@ def falling_behind(bpy):
           "uno roto no estropea los otros")
 
 
+class Peers:
+    """An Action in the Host and its copy in a Client, each with its half of
+    the type, in the same Blender."""
+
+    def __init__(self, bpy, make, *frames):
+        from multi_user import live_sync
+        from multi_user.bl_types.bl_action import BlAction
+        from replication.constants import UP
+        purge(bpy)
+        self.bpy, self.load, self.dump = bpy, BlAction.load, BlAction.dump
+        self.keys, self.live_sync = live("action_keys"), live_sync
+        self.source = make(bpy, "host", *frames)
+        self.copy = make(bpy, "copia", *frames)
+        self.host_action = self.source.animation_data.action
+        self.action = self.copy.animation_data.action
+        for action in (self.host_action, self.action):
+            action.uuid = "accion"
+            for slot in action.slots:
+                slot.name_display = "ranura"
+        self.nodes = [SimpleNamespace(
+            uuid="accion", instance=action, state=UP, owner="yo", data=None)
+            for action in (self.host_action, self.action)]
+        self.commit()
+        self.receive()
+        self.streamer = self.keys.HostKeyStreamer()
+        self.wire = Wire(live_sync)
+        self.client = self.wire.engine.clients["action_keys"]
+        self.dragging = True
+
+    def side(self, number):
+        repository = SimpleNamespace(
+            username="yo", graph={"accion": self.nodes[number]})
+        return mock.patch.object(
+            self.keys, "session", SimpleNamespace(repository=repository))
+
+    def commit(self):
+        self.nodes[0].data = self.dump(self.host_action)
+
+    def receive(self):
+        """The commit gets to the Client."""
+        self.nodes[1].data = self.nodes[0].data
+        self.load(self.nodes[1].data, self.action)
+
+    def tick(self, report=True, finished=False):
+        self.bpy.context.view_layer.update()
+        with self.side(0), mock.patch.object(
+                self.keys, "editing_keyframes", lambda: self.dragging):
+            held = report and self.streamer.reported(
+                self.host_action, finished)
+            self.streamer._next = 0
+            for drag in self.streamer._drags.values():
+                drag.started = drag.read = drag.read_all = -1e9
+            self.streamer.tick(self.wire)
+        with self.side(1):
+            self.client._next = self.wire.engine._rest_until = 0
+            self.wire.engine._drain_inbox()
+        return held
+
+    def rows(self, number):
+        obj = (self.source, self.copy)[number]
+        return [self.keys.read_rows(curve.keyframe_points).tolist()
+                for curve in curves_of(obj)]
+
+    def equal(self):
+        return near(self.rows(0), self.rows(1))
+
+
+def move(obj, picked, change):
+    """As an operator would: each picked keyframe, then in order."""
+    for curve in curves_of(obj):
+        for point in curve.keyframe_points:
+            point.select_control_point = round(point.co.x) in picked
+        for point in curve.keyframe_points:
+            if point.select_control_point:
+                change(point)
+        curve.update()
+
+
+def shift(x, y=0):
+    def change(point):
+        for vector in (point.co, point.handle_left, point.handle_right):
+            vector.x += x
+            vector.y += y
+    return change
+
+
+def keys_follow(bpy):
+    section("P5c-04: los keyframes arrastrados se ven en el Cliente "
+            "(AC-F5C-10 y 11)")
+    for label, make in (("objeto", empty), ("huesos", rig)):
+        peers = Peers(bpy, make, 1, 10, 20, 30)
+        types = ('BEZIER', 'ELASTIC', 'CONSTANT', 'LINEAR')
+        for curve in curves_of(peers.source):
+            for point, name in zip(curve.keyframe_points, types):
+                point.interpolation, point.period = name, len(name)
+        peers.commit()
+        peers.receive()
+        before = peers.rows(1)
+        peers.tick()
+        check(not peers.wire.sent, f"{label}: sin cambios no viaja nada")
+        move(peers.source, {10}, shift(3, 2))
+        check(peers.tick(), f"{label}: durante el arrastre no hay commit")
+        check(peers.equal() and peers.rows(1) != before,
+              f"{label}: se mueven en tiempo y en valor")
+        move(peers.source, {13}, shift(12))
+        peers.tick()
+        check(peers.equal(), f"{label}: al pasar por encima de otro, cada uno "
+              "conserva su interpolacion")
+
+        def turn(point):
+            point.handle_left_type = point.handle_right_type = 'FREE'
+            point.handle_right = (point.co.x + 2, point.co.y + 5)
+        move(peers.source, {25}, turn)
+        peers.tick()
+        check(peers.equal(), f"{label}: tambien las asas y su tipo")
+        sent = len(peers.wire.sent)
+        peers.tick(report=False)
+        check(len(peers.wire.sent) == sent, f"{label}: quieto no se reenvia")
+
+        for curve in curves_of(peers.source):
+            curve.keyframe_points.remove(curve.keyframe_points[0])
+        peers.tick()
+        check(peers.equal(), f"{label}: tambien si alguno desaparece")
+    purge(bpy)
+
+
+def keys_dropped(bpy):
+    section("P5c-04: al soltar y al cancelar (AC-F5C-12 y 13)")
+    peers = Peers(bpy, rig, 1, 10, 20)
+    before = peers.rows(1)
+    move(peers.source, {10}, shift(3))
+    peers.tick()
+    dropped = peers.rows(1)
+    peers.dragging = False
+    peers.tick(report=False)
+    check(peers.wire.sent[-1]["action"] == "end"
+          and not peers.wire.sent[-1]["is_cancelled"]
+          and peers.rows(1) == dropped, "al soltar se queda lo que se ve")
+    check(peers.streamer.handed_off() == {"accion"}
+          and not peers.streamer.handed_off(),
+          "y se pide el commit, por si Blender no avisa")
+    peers.commit()
+    peers.receive()
+    with peers.side(1):
+        peers.client.invalidate_overlays("llega", {"accion"})
+    check(peers.equal() and near(peers.rows(1), dropped)
+          and peers.client.state == peers.live_sync.IDLE
+          and not peers.client._last, "llega el definitivo, y es igual")
+
+    # Onto another keyframe: Blender removes it when they are dropped
+    def chosen():
+        return {round(point.co.x) for curve in curves_of(peers.copy)
+                for point in curve.keyframe_points
+                if point.select_control_point}
+    for curve in curves_of(peers.copy):
+        for point in curve.keyframe_points:
+            point.select_control_point = round(point.co.x) == 1
+    peers.dragging = True
+    move(peers.source, {13}, shift(7))
+    peers.tick()
+    for curve in curves_of(peers.source):
+        points = curve.keyframe_points
+        if len(points) > 2:
+            points.remove(next(p for p in points if round(p.co.x) == 20
+                               and not p.select_control_point))
+    peers.dragging = False
+    peers.tick(report=False)
+    check(peers.equal() and [row[0] for row in peers.rows(1)[0]] == [1, 20],
+          "sobre otro keyframe, lo sustituye")
+    check(chosen() == {1}, "el Cliente conserva lo que tiene seleccionado")
+    peers.client._deadlines["accion"] -= 11
+    peers.tick(report=False)
+    check(near(peers.rows(1), dropped) and chosen() == {1},
+          "sin noticias en 10 s, vuelve atras")
+
+    peers = Peers(bpy, rig, 1, 10, 20)
+    before = peers.rows(1)
+    move(peers.source, {10}, shift(3, 1))
+    peers.tick()
+    move(peers.source, {13}, shift(-3, -1))
+    peers.dragging = False
+    peers.tick()
+    check(peers.wire.sent[-1]["is_cancelled"] and peers.rows(1) == before
+          and not peers.client._shown, "al cancelar queda exactamente igual")
+    check(not peers.streamer.handed_off(), "y no hay commit")
+    purge(bpy)
+
+
+def keys_dropped_twice(bpy):
+    section("P5c-04: otro arrastre antes de que llegue el commit del primero")
+    peers = Peers(bpy, rig, 1, 10, 20)
+
+    def drag(frame, x):
+        peers.dragging = True
+        move(peers.source, {frame}, shift(x, 1))
+        peers.tick()
+
+    def drop():
+        peers.dragging = False
+        peers.tick(report=False)
+        peers.commit()  # but it takes a while to arrive
+        return peers.nodes[0].data
+
+    def arrives(data):
+        peers.nodes[1].data = data
+        peers.load(data, peers.action)
+        with peers.side(1):
+            peers.client.invalidate_overlays("llega", {"accion"})
+
+    drag(10, 3)
+    first = drop()
+    drag(13, 2)
+    check(peers.equal(), "el segundo tambien se ve en vivo")
+    arrives(first)
+    check(peers.equal(), "llega el primero, y sigue viendose el segundo")
+    drag(15, 1)
+    second = drop()
+    check(peers.equal() and peers.client._deadlines, "al soltarlo tambien")
+    drag(16, -2)
+    third = drop()
+    check(peers.equal(), "y un tercero")
+    arrives(second)
+    check(peers.equal() and peers.client._deadlines,
+          "llega el segundo, y no se ve")
+    arrives(third)
+    check(peers.equal() and not peers.client._last, "llega el ultimo")
+    purge(bpy)
+
+
+def keys_and_pose(bpy):
+    section("P5c-04: con el keyframe temporal en las mismas curvas "
+            "(AC-F5C-14 y 16)")
+    peers = Peers(bpy, rig, 1, 10, 20)
+    before = peers.rows(1)
+
+    def temporary(frame=5):
+        return [[row for row in curve if round(row[0]) == frame]
+                for curve in peers.rows(1)]
+
+    def pose(action, **data):
+        peers.wire.broadcast(pose_message(action, "copia", **data))
+        peers.tick(report=False)
+
+    pose("start")
+    pose("update")
+    before_drag = [bool(row) for row in temporary()]
+    move(peers.source, {10}, shift(3))
+    peers.tick()
+    check([bool(row) for row in temporary()] == before_drag
+          and any(before_drag), "sigue ahi durante el arrastre")
+    move(peers.source, {13}, shift(-9))
+    pose("update", x=7.0)
+    peers.tick()
+    check(temporary()[0][0][1] == 7 and all(
+        round(point.co.x) in (1, 4, 5, 20)
+        for curve in list(curves_of(peers.copy))[:3]
+        for point in curve.keyframe_points), "y se mueven los dos")
+    pose("end")
+    check(peers.equal(), "al deseleccionar quedan los del Host, exactos")
+
+    pose("start")
+    pose("update")
+    with peers.side(1):
+        peers.wire.engine.cleanup()
+    check(near(peers.rows(1), before), "con Ctrl+Z en el Cliente se retira todo")
+    peers.tick(report=False)
+    pose("end")
+    check(peers.equal(), "y vuelve al momento")
+    peers.wire.joined += 1
+    peers.wire.sent.clear()
+    peers.tick(report=False)
+    check(len(peers.wire.sent) == 1 and peers.equal(),
+          "si entra otro Cliente, le llega lo que lleva movido")
+    peers.wire.engine._reset_clients()
+    check(near(peers.rows(1), before) and not peers.client._last,
+          "si sale, ya sin sesion, no queda nada a medias")
+    purge(bpy)
+
+
+def keys_of_several_actions(bpy):
+    section("P5c-04: el Dope Sheet avisa de todas las Actions que muestra")
+    peers = Peers(bpy, rig, 1, 10, 20)
+    streamer, keys = peers.streamer, peers.keys
+    others = []
+    for number in range(4):
+        action = empty(bpy, f"otro{number}", 1, 10).animation_data.action
+        action.uuid = f"otra{number}"
+        others.append(action)
+        peers.nodes[0].instance.update_tag()
+    graph = {action.uuid: SimpleNamespace(
+        uuid=action.uuid, instance=action, state=peers.nodes[0].state,
+        owner="yo", data=peers.dump(action)) for action in others}
+    graph["accion"] = peers.nodes[0]
+    repository = SimpleNamespace(username="yo", graph=graph)
+    with mock.patch.object(keys, "session", SimpleNamespace(
+            repository=repository)), mock.patch.object(
+                keys, "editing_keyframes", lambda: True):
+        end, sent = time.monotonic() + 1.0, 0
+        while time.monotonic() < end:
+            move(peers.source, {10}, shift(0, 0.1))
+            for action in [*others, peers.host_action]:
+                streamer.reported(action, False)
+            before = len(peers.wire.sent)
+            streamer.tick(peers.wire)
+            sent += len(peers.wire.sent) > before
+            time.sleep(0.01)
+    check(sent >= 5, f"la editada viaja aunque las otras no cambien ({sent})")
+    check({m.get("action_uuid") for m in peers.wire.sent} == {"accion"},
+          "y las otras no")
+    check(all(not drag.widened or drag.selected
+              for drag in streamer._drags.values()), "sin leer de mas")
+    purge(bpy)
+
+
+def keys_of_another_commit(bpy):
+    section("P5c-04: si la curva no es la misma, no se toca")
+    peers = Peers(bpy, empty, 1, 10, 20)
+    move(peers.source, {20}, shift(5))
+    peers.commit()  # not received yet
+    before = peers.rows(1)
+    move(peers.source, {10}, shift(3))
+    peers.tick()
+    check(peers.rows(1) == before, "el Cliente espera a la version que falta")
+    peers.receive()
+    with peers.side(1):
+        peers.client.invalidate_overlays("llega", {"accion"})
+    peers.tick(report=False)
+    check(peers.equal(), "y al llegar, se pone al dia")
+    peers = Peers(bpy, empty, 1, 10, 20)
+    curves_of(peers.copy)[0].keyframe_points[1].co.x = 12
+    move(peers.source, {10}, shift(3))
+    peers.tick()
+    check([row[0] for row in peers.rows(1)[0]] == [1, 12, 20]
+          and near(peers.rows(0)[1:], peers.rows(1)[1:]),
+          "ni la que el Cliente ha cambiado")
+    peers = Peers(bpy, empty, 1, 10, 20)
+    before = peers.rows(1)
+    move(peers.source, {10}, shift(3))
+    drag = peers.keys.Drag(peers.nodes[0].data)
+    drag.follow(range(3))
+    good = {"channel": "live_sync", "kind": "action_keys", "action": "update",
+            "action_uuid": "accion", "block": 0, **drag.blocks[0].changes(
+                peers.keys.find_curves(peers.host_action), True)}
+    others = peers.keys.pack(peers.keys.np.zeros(3, "uint32"))
+    for change in ({"values": "AAAA"}, {"at": "%%"}, {"columns": [99]},
+                   {"counts": "AAAAAA=="}, {"signatures": others},
+                   {"curves": others[:8]}, {"block": None, "curves": None}):
+        peers.client.reset()
+        peers.wire.engine.receiver.inbox.put({**good, **change})
+        with peers.side(1):
+            peers.client._next = 0
+            peers.wire.engine._drain_inbox()
+        check(peers.rows(1) == before, f"un mensaje roto no rompe nada: "
+              f"{list(change)[0]}")
+    purge(bpy)
+
+
+def keys_without_operator(bpy):
+    section("P5c-04: valores del panel y deslizadores (AC-F5C-27)")
+    transform = live("transform")
+    for expected, name in ((True, "GRAPH_OT_breakdown"),
+                           (True, "GRAPH_OT_blend_to_neighbor"),
+                           (False, "GRAPH_OT_select_box"),
+                           (False, "GRAPH_OT_cursor_set"),
+                           (False, "POSE_OT_breakdown")):
+        window = SimpleNamespace(
+            modal_operators=[SimpleNamespace(
+                bl_idname=name, properties=SimpleNamespace(mode=""))],
+            screen=SimpleNamespace(areas=[]))
+        with mock.patch.object(transform, "bpy", SimpleNamespace(
+                context=SimpleNamespace(window_manager=SimpleNamespace(
+                    windows=[window])))):
+            check(transform.editing_keyframes() == expected, name)
+
+    peers = Peers(bpy, empty, 1, 10, 20)
+    peers.dragging = False
+    move(peers.source, {10}, shift(0, 1))
+    check(not peers.tick(), "un cambio suelto se envia como siempre")
+    peers.commit()
+    peers.receive()
+    for _ in range(3):
+        move(peers.source, {10}, shift(0, 1))
+        check(peers.tick() and peers.equal(), "al arrastrar un valor, en vivo")
+    # Each step takes 2 s in a heavy scene: Blender does nothing meanwhile
+    peers.streamer._ticked -= 2
+    move(peers.source, {10}, shift(0, 1))
+    check(peers.tick() and peers.equal(), "tambien si cada paso tarda 2 s")
+    peers.streamer._ticked -= 2
+    peers.tick(report=False)
+    check("accion" in peers.streamer._drags,
+          "y un bloqueo de Blender no da el arrastre por terminado")
+    move(peers.source, {10}, shift(0, 1))
+    check(not peers.tick(finished=True), "si termina un operador, se envia")
+    drag = peers.streamer._drags["accion"]
+    drag.edited -= 2
+    peers.tick(report=False)
+    check(peers.streamer.handed_off() == {"accion"}
+          and not peers.streamer._drags, "al soltar, un commit")
+    purge(bpy)
+
+
+def reload_not_seen(bpy):
+    section("P5c-04b: al llegar el commit, el keyframe temporal no parpadea")
+    from multi_user import live_sync, timers
+    from multi_user.bl_types.bl_action import BlAction
+    from replication.constants import FETCHED, STATE_ACTIVE, UP
+    for label, make, message in (("objeto", empty, object_message),
+                                 ("hueso", rig, pose_message)):
+        purge(bpy)
+        obj = make(bpy, "cosa", 1, 20)
+        action = obj.animation_data.action
+        action.uuid = "accion"
+        data = dict(BlAction.dump(action), type_id="Action")
+        wire = Wire(live_sync)
+        for what in ("start", "update"):
+            wire.broadcast(message(what))
+        wire.engine._drain_inbox()
+        during = exact(obj)
+
+        node = SimpleNamespace(uuid="accion", instance=action, state=FETCHED,
+                               owner="yo", data=data, dependencies=())
+        graph = mock.MagicMock(wraps={"accion": node})
+        graph.rbfs_from = lambda uuid: [uuid]
+        session = mock.MagicMock(state=STATE_ACTIVE)
+        session.repository.graph = graph
+        session.repository.rdp.get_implementation = lambda _: BlAction
+        loaded = []
+
+        def apply(*_, **__):
+            BlAction.load(data, action)
+            loaded.append(exact(obj))
+            node.state = UP
+
+        with mock.patch.object(timers, "session", session), \
+                mock.patch.object(timers.porcelain, "apply", apply), \
+                mock.patch.object(live_sync, "engine", wire.engine):
+            timers.ApplyTimer().execute()
+        check(len(loaded) == 1 and not near(loaded[0], during),
+              f"{label}: la carga lo quita")
+        check(near(exact(obj), during),
+              f"{label}: y vuelve antes de que Blender dibuje")
+        wire.broadcast(message("end"))
+        wire.engine._drain_inbox()
+        check(near(exact(obj), loaded[0]), f"{label}: al acabar, se retira")
+    purge(bpy)
+
+
+def nothing_read_meanwhile(bpy):
+    section("P5c-04b: con un deslizador no se lee nada mas en cada paso")
+    from multi_user import handlers, live_sync
+    from replication.constants import STATE_ACTIVE
+    purge(bpy)
+    obj = empty(bpy, "cosa", 1, 20)
+    action = obj.animation_data.action
+    action.uuid = "accion"
+    published, held = [], set()
+    nodes = {item.uuid: SimpleNamespace(
+        uuid=item.uuid, instance=item, data={}, owner="yo")
+        for item in (obj, action)}
+    session = mock.MagicMock(state=STATE_ACTIVE)
+    session.repository.username = "yo"
+    session.repository.graph = nodes
+
+    def step():
+        """Whether anything is read when the keyframes change."""
+        del published[:]
+        for curve in curves_of(obj):
+            curve.keyframe_points[0].co.y += 1
+        action.update_tag()
+        posts = bpy.app.handlers.depsgraph_update_post
+        posts.append(handlers.on_scene_update)
+        bpy.context.view_layer.update()
+        posts.remove(handlers.on_scene_update)
+        return bool(published)
+
+    def settled():
+        del published[:]
+        handlers._last_frame_change = -1e9
+        while handlers.publish_deferred() == 0.0:
+            pass
+        return {item.uuid for item in published}
+
+    with mock.patch.object(handlers, "session", session), \
+            mock.patch.multiple(
+                live_sync, is_host=lambda: True, is_dragging=lambda: True,
+                is_holding=lambda: bool(held),
+                reported=lambda *_, **__: set(held)), \
+            mock.patch.object(handlers, "frame_changed", lambda _: False), \
+            mock.patch.object(handlers, "only_animated", lambda _: False), \
+            mock.patch.object(handlers, "publish",
+                              lambda items, *_: published.extend(items)), \
+            mock.patch.object(handlers, "publish_scene_graph"):
+        handlers.forget_deferred()
+        held.add("accion")
+        check(not any(step() for _ in range(3)), "Breakdown: no se lee nada")
+        check(not settled(), "ni mientras sigue en curso")
+        held.clear()
+        live_sync.is_dragging = lambda: False
+        check(settled() == {"cosa"}, "al soltar, lo que han movido")
+
+        live_sync.is_dragging = lambda: True
+        step()
+        live_sync.is_dragging = lambda: False
+        check(settled() == {"accion", "cosa"},
+              "sin el canal en vivo, tambien los keyframes")
+
+        held.add("accion")
+        check(not step() and not settled(), "valor del panel: tampoco")
+        held.clear()
+        check(settled() == {"cosa"}, "y al terminar, lo que ha movido")
+        check(step(), "un cambio suelto se envia como siempre")
+        handlers.forget_deferred()
+    purge(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -1487,7 +2006,12 @@ def main():
                  elastic_period, odd_names,
                  several_armatures, exact_turns, parts_of_an_instant,
                  other_add_on, back_at_once, channel_off, channel_recovers,
-                 falling_behind):
+                 falling_behind,
+                 keys_follow, keys_dropped, keys_dropped_twice,
+                 keys_and_pose,
+                 keys_of_several_actions, keys_of_another_commit,
+                 keys_without_operator, reload_not_seen,
+                 nothing_read_meanwhile):
         try:
             test(bpy)
         except Exception:

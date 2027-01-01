@@ -220,6 +220,9 @@ def on_scene_update(scene):
     dragging = live_sync.interactive_transform_active() is not None
     
     if dragging:
+        if session and session.state == STATE_ACTIVE:
+            live_sync.reported(reported_datablocks(
+                bpy.context.view_layer.depsgraph), finished=False)
         return
     # ==========================================
     
@@ -300,8 +303,16 @@ def on_scene_update(scene):
                 defer(local_uuids, scene_graph_changed)
             return
 
-        operator_finished()
+        # A slider of the Graph Editor, such as Breakdown
+        sliding = live_sync.is_host() and live_sync.is_dragging()
+        finished = not sliding and operator_finished()
         datablocks = [u.id.original for u in reversed(dependency_updates)]
+        held = live_sync.reported(datablocks, finished)
+        if held or sliding:
+            # The rest is what those keyframes move. Reading it at each step,
+            # meshes included, takes longer than the step itself.
+            defer(local_uuids - held, scene_graph_changed)
+            return
         dragged = dragged_scenes(datablocks)
         if dragged:
             defer(dragged, scene_graph_changed)
@@ -309,6 +320,18 @@ def on_scene_update(scene):
                           if getattr(datablock, 'uuid', None) not in dragged]
         publish(datablocks + new_scenes(), distant_uuids)
         publish_scene_graph(scene_graph_changed)
+
+
+def reported_datablocks(depsgraph) -> list:
+    return [update.id.original for update in depsgraph.updates]
+
+
+def publish_handed_off(uuids):
+    """Commit what the live channel was taking care of, once it is final."""
+    for uuid in uuids:
+        node = session.repository.graph.get(uuid)
+        if node and node.instance:
+            publish([node.instance])
 
 
 def dragged_scenes(datablocks) -> set:
@@ -571,7 +594,7 @@ def publish_edits():
     if remaining > 0:
         return remaining
     if (any(uuid not in _scene_edits for uuid in _deferred)
-            or live_sync.interactive_transform_active() is not None):
+            or live_sync.is_dragging()):
         return FRAME_SETTLE_TIME
 
     start = time.monotonic()
@@ -737,7 +760,8 @@ def find_played_edits(depsgraph):
     What is not reported at every frame was edited. For the rest, only that an
     operator has finished tells that it may have been."""
     global _every_frame
-    if live_sync.interactive_transform_active() is not None:
+    if live_sync.is_dragging():
+        live_sync.reported(reported_datablocks(depsgraph), finished=False)
         return
     updated = {uuid for uuid in (getattr(update.id.original, 'uuid', None)
                                  for update in depsgraph.updates) if uuid}
@@ -756,7 +780,7 @@ def publish_played():
     if not session or session.state != STATE_ACTIVE:
         _played.clear()
         return None
-    if live_sync.interactive_transform_active() is not None:
+    if live_sync.is_dragging():
         return FRAME_SETTLE_TIME
 
     graph = session.repository.graph
@@ -768,7 +792,10 @@ def publish_played():
         scene_graph_changed = any(
             isinstance(node.instance, (bpy.types.Scene, bpy.types.Collection))
             for node in nodes)
-        publish([node.instance for node in nodes] + new_scenes())
+        held = live_sync.reported(
+            [node.instance for node in nodes], finished=False)
+        publish([node.instance for node in nodes if node.uuid not in held]
+                + new_scenes())
         publish_scene_graph(scene_graph_changed)
     except ReferenceError as e:
         logging.debug(f"Reference error in the edits of the playback: {e}")
@@ -842,7 +869,8 @@ def finish_played(*_):
 
 
 def defer(uuids, scene_graph_changed: bool):
-    """Leave the datablocks to be sent once the frame stops changing.
+    """Leave the datablocks to be sent once the frame stops changing, or the
+    keyframes that are being dragged are dropped.
 
     A change of frame reports everything that is animated, and reading all of
     it takes several times longer than the frame itself. The live channel does
@@ -870,7 +898,7 @@ def publish_deferred():
             _scene_held_since + SCENE_DRAG_TIME) - now)
     if remaining > 0:
         return remaining
-    if live_sync.interactive_transform_active() is not None:
+    if live_sync.is_dragging() or live_sync.is_holding():
         return FRAME_SETTLE_TIME
 
     start = time.monotonic()

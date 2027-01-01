@@ -48,10 +48,22 @@ class HostAdapter:
     state = IDLE
     # Whether something is being dragged, and not only selected
     transform_active = False
+    # Whether it is taking care of a datablock that is not committed yet
+    holding = False
 
     def tick(self, broadcaster):
         """Look for changes, and broadcast them. Called at every tick."""
         raise NotImplementedError
+
+    def reported(self, datablock, finished: bool) -> bool:
+        """Blender says that this datablock has changed, and whether an
+        operator has just `finished`. Whether the edit is still in course and
+        this type takes care of it: it is not committed until `handed_off`."""
+        return False
+
+    def handed_off(self) -> set:
+        """The uuids of what was being edited and is final now, once."""
+        return set()
 
     def stop(self, broadcaster):
         """Send nothing more, and tell the viewers so."""
@@ -75,6 +87,10 @@ class ClientAdapter:
     """Shows in the Client what arrives, and takes it back when it ends."""
 
     state = IDLE
+    # Whether it changes what the other types show something over
+    early = False
+    # The Client halves of all the types
+    peers = ()
 
     def apply(self, message: dict):
         """Show a message of this type, or stop showing what it says ended."""
@@ -104,6 +120,11 @@ class ClientAdapter:
 
     def received(self, uuid: str):
         """The final data of this datablock has just been loaded."""
+
+    def lift(self, action, curves: dict):
+        """Those curves of the Action, by slot handle, path and index, are
+        about to be rewritten: take out what is shown in them. It is then
+        pending."""
 
     def start(self):
         """Several messages that arrived together are about to be applied."""

@@ -57,6 +57,17 @@ INTERACTIONS = {
         "client_adapter": "ClientObjectApplier",
         "actions": ACTIONS,
     },
+    "action_keys": {
+        "kind": "action_keys",
+        "channel": CHANNEL,
+        "entity_key": ("action_uuid", "block"),
+        "items": None,
+        "status": "active",
+        "module": ".live.action_keys",
+        "host_adapter": "HostKeyStreamer",
+        "client_adapter": "ClientKeyApplier",
+        "actions": ("update", "end"),
+    },
 }
 
 

@@ -43,8 +43,8 @@ from replication.interface import session
 
 from . import interaction_registry
 from .live.adapter import CHANNEL, FORMAT, GREETING, IDLE, INTERACTING
-from .live.transform import (dragging_keyframes, interactive_transform_active,
-                             matrices_equal)
+from .live.transform import (dragging_keyframes, editing_keyframes,
+                             interactive_transform_active, matrices_equal)
 from .live.transport import (LiveSyncBroadcaster, LiveSyncReceiver,
                              decode_message, replaced_by)
 from .utils import get_version
@@ -87,6 +87,8 @@ class LiveSyncEngine:
             if interaction_registry.is_active(kind):
                 host, client = interaction_registry.resolve_adapters_for(kind)
                 self.hosts[kind], self.clients[kind] = host(), client()
+        for client in self.clients.values():
+            client.peers = tuple(self.clients.values())
         self._is_host = False
         self._endpoint = None
         self._last_tick_error_log = 0.0
@@ -227,16 +229,39 @@ class LiveSyncEngine:
             return
         if self._restart:
             self._reset_clients()
-        again = [message for client in self.clients.values()
-                 for message in client.pending()]
-        if not again and time.monotonic() < self._rest_until and all(
-                message.get("action") == "update" for message in self._batch):
-            return
-        batch, self._batch = self._coalesce(again + self._batch), []
-        if not batch:
-            return
-        start = time.monotonic()
+        batch, self._batch = self._batch, []
+        for early in (True, False):
+            again = self._pending(early)
+            chosen = [message for message in batch if self.clients[
+                interaction_registry.message_kind(message)].early == early]
+            start = time.monotonic()
+            if not (early or again) and start < self._rest_until and all(
+                    message.get("action") == "update" for message in chosen):
+                self._batch = chosen
+            elif self._apply(self._coalesce(again + chosen)) and not early:
+                self._rest(time.monotonic() - start)
 
+    def put_back(self):
+        """Show again what a reload has taken out. At once: Blender may draw
+        before the next tick, and it would be seen without it."""
+        start = time.monotonic()
+        try:
+            for early in (True, False):
+                self._apply(self._coalesce(self._pending(early)))
+        except Exception as e:
+            # It would end the session: see tick
+            logging.warning(
+                f"Live Sync: cannot show it again ({e!r})", exc_info=True)
+        self._rest(time.monotonic() - start)
+
+    def _pending(self, early: bool) -> list:
+        return [message for client in self.clients.values()
+                if client.early == early for message in client.pending()]
+
+    def _apply(self, batch: list) -> bool:
+        """Whether there was something to apply."""
+        if not batch:
+            return False
         kinds = [interaction_registry.message_kind(m) for m in batch]
         clients = [self.clients[kind] for kind in dict.fromkeys(kinds)]
         for client in clients:
@@ -250,13 +275,12 @@ class LiveSyncEngine:
         finally:
             for client in clients:
                 client.finish()
-        self._rest(time.monotonic() - start)
-
         if logging.getLogger().isEnabledFor(logging.INFO):
             actions = collections.Counter(m.get("action") for m in batch)
             summary = ", ".join(f"{k}={v}" for k, v in sorted(actions.items()))
             logging.info(f"Live Sync: viewer applied {len(batch)} message(s) "
                          f"[{summary}]")
+        return True
 
     def _rest(self, took: float):
         if took > QUICK:
@@ -359,6 +383,12 @@ class LiveSyncEngine:
                 title="The Host has another version of the add-on",
                 message=notice)
 
+    @property
+    def sending(self) -> bool:
+        """Whether this is the Host and the live channel is on."""
+        return self._is_host and self.broadcaster is not None and bool(
+            getattr(self._runtime_settings(), "pose_live_sync", False))
+
     @staticmethod
     def _runtime_settings():
         try:
@@ -430,6 +460,32 @@ def untouched() -> set:
     this Client since then."""
     return set().union(*(client.untouched()
                          for client in engine.clients.values()))
+
+
+def is_dragging() -> bool:
+    """Whether an operator is moving something step by step in this Blender."""
+    return interactive_transform_active() is not None or editing_keyframes()
+
+
+def reported(datablocks, finished: bool) -> set:
+    """uuids of those whose edit is still in course, and that a live type has
+    taken care of: they are committed when it is over (see handed_off)."""
+    if not engine.sending:
+        return set()
+    return {datablock.uuid for datablock in datablocks
+            if any([host.reported(datablock, finished)
+                    for host in engine.hosts.values()])}
+
+
+def is_holding() -> bool:
+    """Whether a live type is taking care of an edit still in course."""
+    return any(host.holding for host in engine.hosts.values())
+
+
+def handed_off() -> set:
+    """uuids of what the live types were taking care of and has to be committed
+    now."""
+    return set().union(*(host.handed_off() for host in engine.hosts.values()))
 
 
 def cleanup():

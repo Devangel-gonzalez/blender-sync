@@ -772,6 +772,22 @@ class OverlayApplier(ClientAdapter):
         self._owners.clear()
         self.state = IDLE
 
+    def lift(self, action, curves):
+        for edit in self._edits.values():
+            try:
+                if edit.target is None or edit.target[0] != action:
+                    continue
+            except ReferenceError:
+                continue
+            handle = edit.target[1]
+            channels = [channel for channel in edit.keys
+                        if (handle, *channel) in curves]
+            for channel in channels:
+                edit.keys.pop(channel).take_out(curves[handle, *channel])
+            if channels:
+                edit.shown = None
+                self._removed[edit.key] = None
+
     def untouched(self) -> set:
         """Keys of what is where its temporary keyframes say: nobody has moved
         it in this viewer since they were evaluated."""

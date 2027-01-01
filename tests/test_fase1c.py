@@ -149,9 +149,9 @@ def test_registry_static(live_sync):
     from multi_user import interaction_registry as reg
     from replication import schema
 
-    check(reg.r1_live_kinds() == {"pose", "object_transform"},
-          "AC-F1C-01/AC-16: R1 declara solo pose y object_transform")
-    check(reg.active_kinds() == {"pose", "object_transform"},
+    check(reg.r1_live_kinds() == {"pose", "object_transform", "action_keys"},
+          "AC-F1C-01/AC-16: R1 declara pose, object_transform y action_keys")
+    check(reg.active_kinds() == {"pose", "object_transform", "action_keys"},
           "AC-F1C-01: object_transform activo en 1c")
     ot = reg.get("object_transform")
     check(ot["status"] == "active"

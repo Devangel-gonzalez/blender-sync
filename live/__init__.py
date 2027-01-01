@@ -21,5 +21,5 @@
 - transport: the TCP channel.
 - transform: following in the Host the transforms of what is selected.
 - overlay: the temporary keyframe of the Client.
-- pose, object_transform: the types. See interaction_registry.
+- pose, object_transform, action_keys: the types. See interaction_registry.
 """

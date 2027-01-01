@@ -120,20 +120,35 @@ def dragging_keyframes() -> bool:
 
     Until they are released, Blender points at them in memory. Writing in their
     curves, or loading their Action, moves them and crashes it (OBS-F1-05).
+    """
+    for window in bpy.context.window_manager.windows:
+        for op in window.modal_operators:
+            if (op.bl_idname.startswith(KEY_OPERATORS)
+                    or _transforms_keyframes(window, op)):
+                return True
+    return False
 
-    A transform does not tell in which editor it runs, so any of them counts if
-    there is a Graph Editor open. The Dope Sheet has modes of its own."""
+
+def editing_keyframes() -> bool:
+    """Whether an operator is editing keyframes step by step in this Blender: a
+    transform, or a slider of the Graph Editor such as Breakdown."""
     for window in bpy.context.window_manager.windows:
         for op in window.modal_operators:
             name = op.bl_idname
-            if name.startswith(KEY_OPERATORS):
+            if (name.startswith(("ACTION_OT_", "GRAPH_OT_"))
+                    and "select" not in name and "cursor" not in name):
                 return True
-            if name in TRANSFORM_OPERATORS and (
-                    getattr(op.properties, "mode", "").startswith("TIME_")
-                    or any(area.type == 'GRAPH_EDITOR'
-                           for area in window.screen.areas)):
+            if _transforms_keyframes(window, op):
                 return True
     return False
+
+
+def _transforms_keyframes(window, op) -> bool:
+    """A transform does not tell in which editor it runs, so any of them counts
+    if there is a Graph Editor open. The Dope Sheet has modes of its own."""
+    return op.bl_idname in TRANSFORM_OPERATORS and (
+        getattr(op.properties, "mode", "").startswith("TIME_")
+        or any(area.type == 'GRAPH_EDITOR' for area in window.screen.areas))
 
 
 def _operator_identities(op):

@@ -772,8 +772,8 @@ def test_interaction_registry_static():
 
     from multi_user import interaction_registry as reg
 
-    check(reg.r1_live_kinds() == {"pose", "object_transform"}, "AC-F1B-19: R1 declara solo pose y object_transform")
-    check(reg.active_kinds() == {"pose", "object_transform"}, "AC-F1B-21: en 1c pose y object_transform activos (re-gating autorizado)")
+    check(reg.r1_live_kinds() == {"pose", "object_transform", "action_keys"}, "AC-F1B-19: R1 declara pose, object_transform y, desde P5c-04, action_keys")
+    check(reg.active_kinds() == {"pose", "object_transform", "action_keys"}, "AC-F1B-21: activos los tres (re-gating autorizado)")
     ot = reg.get("object_transform")
     check(ot["status"] == "active" and ot["host_adapter"] == "HostObjectStreamer" and ot["client_adapter"] == "ClientObjectApplier", "AC-F1B-21: object_transform activo con adapters HostObjectStreamer/ClientObjectApplier (D-57)")
     pose = reg.get("pose")

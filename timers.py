@@ -142,11 +142,14 @@ class LiveSyncTimer(Timer):
 
     def execute(self):
         live_sync.tick()
-        try:
-            handlers.report_released()
-        except Exception as e:
-            # It would end the session: see Timer.main
-            logging.debug(f"Cannot report what is deselected: {e!r}")
+        for publish in (
+                handlers.report_released,
+                lambda: handlers.publish_handed_off(live_sync.handed_off())):
+            try:
+                publish()
+            except Exception as e:
+                # It would end the session: see Timer.main
+                logging.warning(f"Cannot publish what was edited: {e!r}")
 
     def unregister(self):
         live_sync.shutdown()
@@ -199,7 +202,7 @@ class ApplyTimer(Timer):
     def execute(self):
         if (session and session.state == STATE_ACTIVE
                 and not live_sync.dragging_keyframes()):
-            applied = False
+            applied = invalidated = False
             for node in session.repository.graph.keys():
                 node_ref = session.repository.graph.get(node)
 
@@ -266,8 +269,11 @@ class ApplyTimer(Timer):
                             live_sync.invalidate_overlays(
                                 f"Action reloaded by the apply of {node}",
                                 reloaded_actions)
+                            invalidated = True
             if applied:
                 load_late_drivers()
+            if invalidated:
+                live_sync.engine.put_back()
 
 
 class DynamicRightSelectTimer(Timer):
