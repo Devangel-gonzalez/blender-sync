@@ -378,16 +378,19 @@ def new_scenes() -> list:
 
 
 def enter_host_scene() -> bool:
-    """Show the scene that the Host is in, and drop the empty one that is left
-    of the file of a Client. False if the scene is not here yet."""
+    """Show the scene that the Host is in, at its frame, and drop the empty one
+    that is left of the file of a Client. False if any of it is not here yet.
+
+    Only when connecting (D-65): nothing else moves the playhead of a Client."""
     host = next((user for user in session.online_users.values()
                  if user.get('authoritative')), None)
-    name = (host.get('metadata') or {}).get('scene_current') if host else None
+    metadata = (host.get('metadata') or {}) if host else {}
+    name, frame = metadata.get('scene_current'), metadata.get('frame_current')
     graph = session.repository.graph
     scene = next((node.instance for node in graph.values()
                   if isinstance(node.instance, bpy.types.Scene)
                   and node.data.get('name') == name), None)
-    if scene is None:
+    if scene is None or frame is None:
         return False
 
     left = set()
@@ -399,6 +402,8 @@ def enter_host_scene() -> bool:
         if not (graph.get(old.uuid) or old.collection.all_objects
                 or old.collection.children or editor and editor.strips):
             bpy.data.scenes.remove(old)
+    if scene.frame_current != frame:
+        scene.frame_set(frame)
     return True
 
 

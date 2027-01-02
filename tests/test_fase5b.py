@@ -2499,7 +2499,8 @@ def entering(bpy):
             for name, scene in scenes.items()}
 
     def user(name, host=True):
-        return {"authoritative": host, "metadata": {"scene_current": name}}
+        return {"authoritative": host, "metadata": {
+            "scene_current": name, "frame_current": 1}}
 
     def enter(users, nodes) -> bool:
         with mock.patch.object(

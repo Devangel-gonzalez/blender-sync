@@ -407,13 +407,18 @@ class ClientUpdate(Timer):
 
 
     def enter(self):
-        """Take the Client to the scene of the Host, once, if it was not known
-        yet when it connected."""
-        before = bpy.context.scene.as_pointer()
+        """Take the Client to the scene and the frame of the Host, once, if
+        they were not known yet when it connected."""
+        before = self._place()
         self.entered = live_sync.is_host() or handlers.enter_host_scene()
-        if bpy.context.scene.as_pointer() != before:
+        if self._place() != before:
             # An undo would bring back the scene that was left
             utils.flush_history()
+
+    @staticmethod
+    def _place():
+        scene = bpy.context.scene
+        return scene.as_pointer(), scene.frame_current
 
 
 class SessionStatusUpdate(Timer):

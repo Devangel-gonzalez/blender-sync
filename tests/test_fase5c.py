@@ -7,6 +7,8 @@ rest of the add-on names none, and what travels and what the Client keys is the
 same as before. A single place decides where the temporary keyframe goes, with
 an Action or without one.
 
+P5c-06: on connecting, the Client goes once to the frame of the Host.
+
 P5c-04: the keyframes that are dragged in the Host move in the Client, over
 the temporary ones; they stay when they are dropped, and go back when it is
 cancelled. Nothing is committed meanwhile.
@@ -2592,6 +2594,48 @@ def nothing_read_meanwhile(bpy):
     purge(bpy)
 
 
+def entering_at_a_frame(bpy):
+    from multi_user import handlers, live_sync, timers
+    section("P5c-06: el Cliente entra en el fotograma del Host (AC-F5C-23)")
+    purge(bpy)
+    scene, name = bpy.context.scene, bpy.context.scene.name
+    host = {"authoritative": True, "metadata": {}}
+    repository = SimpleNamespace(
+        graph={"e": SimpleNamespace(instance=scene, data={"name": name})},
+        remote=SimpleNamespace(online_users={
+            "yo": {"authoritative": False, "metadata": {"frame_current": 99}},
+            "h": host}))
+    flushed = []
+    with mock.patch.object(handlers.session, "repository", repository), \
+            mock.patch.object(live_sync, "is_host", lambda: False), \
+            mock.patch.object(timers.utils, "flush_history",
+                              lambda: flushed.append(1)):
+        scene.frame_set(1)
+        host["metadata"] = {"scene_current": name}
+        timer = timers.ClientUpdate()
+        timer.enter()
+        check(not timer.entered and scene.frame_current == 1,
+              "si aun no se sabe el fotograma, reintenta")
+        host["metadata"] = {"scene_current": name, "frame_current": 40}
+        timer.enter()
+        check(timer.entered and scene.frame_current == 40,
+              "se coloca en el fotograma del Host")
+        check(len(flushed) == 1, "deshacer no lo devuelve al de antes")
+        timer = timers.ClientUpdate()
+        with mock.patch.object(live_sync, "is_host", lambda: True):
+            host["metadata"]["frame_current"] = 50
+            timer.enter()
+        check(timer.entered and scene.frame_current == 40,
+              "el Host se queda donde esta")
+        timer = timers.ClientUpdate()
+        timer.enter()
+        check(scene.frame_current == 50, "al volver a entrar, otra vez")
+    source = inspect.getsource(timers.ClientUpdate.execute)
+    check("if not self.entered and" in source, "y ninguna mas")
+    scene.frame_set(1)
+    purge(bpy)
+
+
 def main():
     workdir = bootstrap()
     import bpy
@@ -2616,7 +2660,7 @@ def main():
                  keys_and_pose,
                  keys_of_several_actions, keys_of_another_commit,
                  keys_without_operator, reload_not_seen,
-                 nothing_read_meanwhile):
+                 nothing_read_meanwhile, entering_at_a_frame):
         try:
             test(bpy)
         except Exception:

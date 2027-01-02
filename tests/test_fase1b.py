@@ -620,8 +620,10 @@ def test_presence_non_invasive_static():
         "AC-F1B-24: presence.py no ejecuta frame_set ni asigna frame_current",
     )
     check(
-        "frame_set(" not in iface_src and "frame_set(" not in timers_src and "frame_set(" not in handlers_src,
-        "AC-F1B-24: interface/timers/handlers no ejecutan frame_set",
+        "frame_set(" not in iface_src and "frame_set(" not in timers_src
+        and handlers_src.count("frame_set(") == 1
+        and "frame_set(" in handlers_src.split("def enter_host_scene(")[1].split("\n\n\ndef ")[0],
+        "AC-F1B-24: interface/timers/handlers no ejecutan frame_set, salvo al entrar (D-65)",
     )
 
     # The only frame_current assignment in operators.py must live inside

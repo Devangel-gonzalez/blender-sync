@@ -226,7 +226,10 @@ def initialize_session():
         adoption.log_final_report(session.repository)
 
         # Before the history is cleared, or an undo would bring the old back
-        enter_host_scene()
+        entered = enter_host_scene()
+        for timer in deleyables:
+            if isinstance(timer, timers.ClientUpdate):
+                timer.entered = entered
 
     logging.info("Registering timers")
     # Step 4: Register blender timers
