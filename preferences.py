@@ -26,7 +26,7 @@ from uuid import uuid4
 import bpy
 from replication.interface import session
 
-from . import bl_types, environment, shared_data, ui
+from . import bl_types, environment, follow, shared_data, ui
 from .utils import get_expanded_icon, get_folder_size, get_preferences
 
 # From https://stackoverflow.com/a/106223
@@ -123,48 +123,11 @@ class ServerPreset(bpy.types.PropertyGroup):
     is_private: bpy.props.BoolProperty(default=False)  # type:ignore
 
 
-def set_sync_render_settings(self, value):
-    self['sync_render_settings'] = value
-    if session and bpy.context.scene.uuid and value:
-        bpy.ops.wm.session_datablock_revert('INVOKE_DEFAULT',
-                              target=bpy.context.scene.uuid,
-                              reset_dependencies=False)
-
-
-def set_sync_active_camera(self, value):
-    self['sync_active_camera'] = value
-
-    if session and bpy.context.scene.uuid and value:
-        bpy.ops.wm.session_datablock_revert('INVOKE_DEFAULT',
-                              target=bpy.context.scene.uuid,
-                              reset_dependencies=False)
-
-
 class ReplicationFlags(bpy.types.PropertyGroup):
-    def get_sync_render_settings(self):
-        return self.get('sync_render_settings', True)
-
-    def get_sync_active_camera(self):
-        return self.get('sync_active_camera', True)
-
-    sync_render_settings: bpy.props.BoolProperty(
-        name="Synchronize render settings",
-        description="Synchronize render settings (eevee and cycles only)",
-        default=False,
-        set=set_sync_render_settings,
-        get=get_sync_render_settings
-    )  # type:ignore
     sync_during_editmode: bpy.props.BoolProperty(
         name="Edit mode updates",
         description="Enable objects update in edit mode (! Impact performances !)",
         default=False,
-    )  # type:ignore
-    sync_active_camera: bpy.props.BoolProperty(
-        name="Synchronize active camera",
-        description="Synchronize the active camera",
-        default=True,
-        get=get_sync_active_camera,
-        set=set_sync_active_camera,
     )  # type:ignore
 
 
@@ -465,10 +428,6 @@ class SessionPrefs(bpy.types.AddonPreferences):
                 emboss=False)
             if self.conf_session_rep_expanded:
                 row = box.row()
-                row.prop(self.sync_flags, "sync_render_settings")
-                row = box.row()
-                row.prop(self.sync_flags, "sync_active_camera")
-                row = box.row()
                 row.prop(self.sync_flags, "sync_during_editmode")
                 row = box.row()
                 if self.sync_flags.sync_during_editmode:
@@ -627,6 +586,39 @@ class SessionProps(bpy.types.PropertyGroup):
         name="filter_name",
         default="",
         description='Node name filter',
+    )  # type:ignore
+    follow_frame_range: bpy.props.BoolProperty(
+        name="Follow frame range",
+        description="Keep the start, the end and the step of the Host. It "
+                    "turns off when you change one of them",
+        default=True,
+        update=lambda self, context: follow.take(self, 'follow_frame_range'),
+    )  # type:ignore
+    follow_frame_rate: bpy.props.BoolProperty(
+        name="Follow frame rate",
+        description="Keep the frame rate of the Host. It turns off when you "
+                    "change it",
+        default=True,
+        update=lambda self, context: follow.take(self, 'follow_frame_rate'),
+    )  # type:ignore
+    follow_render_settings: bpy.props.BoolProperty(
+        name="Follow render settings",
+        description="Keep the render engine, its settings, the color "
+                    "management and the resolution of the Host. It turns off "
+                    "when you change one of them. Simplify and the render "
+                    "region are always yours",
+        default=True,
+        update=lambda self, context: follow.take(
+            self, 'follow_render_settings'),
+    )  # type:ignore
+    follow_active_camera: bpy.props.BoolProperty(
+        name="Follow active camera",
+        description="Change your active camera when the Host changes its own. "
+                    "It turns off when you choose another one. Not available "
+                    "while there are cameras bound to markers: then each "
+                    "computer shows the one of its own frame",
+        default=False,
+        update=lambda self, context: follow.take(self, 'follow_active_camera'),
     )  # type:ignore
     user_snap_running: bpy.props.BoolProperty(
         default=False

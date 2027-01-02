@@ -31,7 +31,7 @@ from .presence import (UserFrustumWidget, UserNameWidget, UserModeWidget, UserSe
                        generate_user_camera, get_view_matrix, refresh_3d_view,
                        refresh_sidebar_view, presence_viewer)
 
-from . import handlers, live_sync
+from . import follow, handlers, live_sync
 from . import shared_data
 
 
@@ -419,6 +419,15 @@ class ClientUpdate(Timer):
     def _place():
         scene = bpy.context.scene
         return scene.as_pointer(), scene.frame_current
+
+
+class FollowTimer(Timer):
+    def __init__(self, timeout=.5):
+        super().__init__(timeout)
+
+    def execute(self):
+        if session and session.state == STATE_ACTIVE and follow.update():
+            handlers.publish([bpy.context.scene])
 
 
 class SessionStatusUpdate(Timer):

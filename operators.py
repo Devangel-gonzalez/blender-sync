@@ -38,8 +38,8 @@ from replication.constants import FETCHED, STATE_ACTIVE
 from replication.interface import session
 from replication.repository import Repository
 
-from . import (bl_types, cache, client_undo, live_sync, shared_data, timers,
-               utils)
+from . import (bl_types, cache, client_undo, follow, live_sync, shared_data,
+               timers, utils)
 from .bl_types.bl_action import load_late_drivers
 from .handlers import can_publish, enter_host_scene, on_scene_update
 from .publication_policy import PublicationPolicy
@@ -174,6 +174,7 @@ def initialize_session():
     """Session connection init hander
     """
     runtime_settings = bpy.context.window_manager.session
+    follow.start()
 
     if not runtime_settings.is_host:
         logging.info("Intializing the scene")
@@ -331,6 +332,7 @@ def setup_timer():
     settings = utils.get_preferences()
     deleyables.append(timers.ClientUpdate())
     deleyables.append(timers.DynamicRightSelectTimer())
+    deleyables.append(timers.FollowTimer())
     deleyables.append(timers.ApplyTimer(timeout=settings.depsgraph_update_rate))
 
     session_update = timers.SessionStatusUpdate()

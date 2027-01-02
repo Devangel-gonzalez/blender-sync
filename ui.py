@@ -35,7 +35,7 @@ from replication.constants import (
 )
 from replication.interface import session
 from .timers import timers_registry
-from . import icons
+from . import follow, icons, live_sync
 from . import shared_data
 
 ICONS_PROP_STATES = [
@@ -361,10 +361,6 @@ class SESSION_PT_advanced_settings(bpy.types.Panel):
             emboss=False)
         if settings.sidebar_advanced_rep_expanded:
             replication_section_row = replication_section.row()
-            replication_section_row.prop(settings.sync_flags, "sync_render_settings")
-            replication_section_row = replication_section.row()
-            replication_section_row.prop(settings.sync_flags, "sync_active_camera")
-            replication_section_row = replication_section.row()
             replication_section_row.prop(settings.sync_flags, "sync_during_editmode")
             replication_section_row = replication_section.row()
             if settings.sync_flags.sync_during_editmode:
@@ -479,6 +475,16 @@ class SESSION_PT_user(bpy.types.Panel):
                     "wm.session_user_kick",
                     text="",
                     icon='CANCEL').user = active_user.username
+
+        # WHAT THIS CLIENT FOLLOWS
+        if session.state == STATE_ACTIVE and not live_sync.is_host():
+            props = context.window_manager.session
+            col = layout.column()
+            for switch in follow.GROUPS:
+                row = col.row()
+                row.enabled = (switch != 'follow_active_camera'
+                               or not follow.bound_markers(context.scene))
+                row.prop(props, switch)
 
 
 class SESSION_UL_users(bpy.types.UIList):
@@ -619,24 +625,10 @@ class SESSION_PT_sync(bpy.types.Panel):
         )
         row.prop(
             settings.sync_flags,
-            "sync_render_settings",
-            text="",
-            icon_only=True,
-            icon="SCENE",
-        )
-        row.prop(
-            settings.sync_flags,
             "sync_during_editmode",
             text="",
             icon_only=True,
             icon="EDITMODE_HLT",
-        )
-        row.prop(
-            settings.sync_flags,
-            "sync_active_camera",
-            text="",
-            icon_only=True,
-            icon="VIEW_CAMERA",
         )
 
 
