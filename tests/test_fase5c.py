@@ -32,6 +32,7 @@ crashes, its processes end with it and the others go on.
 Look for the final `RESULT: PASS` line.
 """
 
+import contextlib
 import errno
 import importlib
 import inspect
@@ -2605,8 +2606,10 @@ def entering_at_a_frame(bpy):
         remote=SimpleNamespace(online_users={
             "yo": {"authoritative": False, "metadata": {"frame_current": 99}},
             "h": host}))
-    flushed = []
+    flushed, shown = [], []
     with mock.patch.object(handlers.session, "repository", repository), \
+            mock.patch.object(handlers, "show_playhead",
+                              lambda: shown.append(scene.frame_current)), \
             mock.patch.object(live_sync, "is_host", lambda: False), \
             mock.patch.object(timers.utils, "flush_history",
                               lambda: flushed.append(1)):
@@ -2621,6 +2624,7 @@ def entering_at_a_frame(bpy):
         check(timer.entered and scene.frame_current == 40,
               "se coloca en el fotograma del Host")
         check(len(flushed) == 1, "deshacer no lo devuelve al de antes")
+        check(shown == [40], "y los editores lo muestran (P5c-06b)")
         timer = timers.ClientUpdate()
         with mock.patch.object(live_sync, "is_host", lambda: True):
             host["metadata"]["frame_current"] = 50
@@ -2630,6 +2634,42 @@ def entering_at_a_frame(bpy):
         timer = timers.ClientUpdate()
         timer.enter()
         check(scene.frame_current == 50, "al volver a entrar, otra vez")
+        check(shown == [40, 50], "la vista solo se mueve al entrar")
+
+    def area(kind, *regions):
+        return SimpleNamespace(type=kind, regions=[
+            SimpleNamespace(type=name) for name in regions])
+    done, where = [], []
+
+    @contextlib.contextmanager
+    def override(**place):
+        where.append(place["area"].type)
+        yield
+
+    def view(name, error=None):
+        def view_frame():
+            done.append((name, where[-1]))
+            if error:
+                raise error
+        return SimpleNamespace(view_frame=view_frame)
+    window = SimpleNamespace(screen=SimpleNamespace(areas=[
+        area('VIEW_3D', 'WINDOW'), area('GRAPH_EDITOR', 'HEADER', 'WINDOW'),
+        area('DOPESHEET_EDITOR', 'HEADER'),
+        area('DOPESHEET_EDITOR', 'HEADER', 'WINDOW')]))
+    fake = SimpleNamespace(
+        app=SimpleNamespace(background=False),
+        context=SimpleNamespace(
+            temp_override=override,
+            window_manager=SimpleNamespace(windows=[window, window])),
+        ops=SimpleNamespace(graph=view("graph", RuntimeError("no")),
+                            action=view("action")))
+    with mock.patch.object(handlers, "bpy", fake):
+        handlers.show_playhead()
+    check(done == [("graph", 'GRAPH_EDITOR'),
+                   ("action", 'DOPESHEET_EDITOR')] * 2,
+          "en todas las ventanas, y si uno falla siguen los demas")
+    handlers.show_playhead()
+    check(bpy.app.background, "sin ventanas no se toca ninguna vista")
     source = inspect.getsource(timers.ClientUpdate.execute)
     check("if not self.entered and" in source, "y ninguna mas")
     scene.frame_set(1)

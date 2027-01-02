@@ -404,7 +404,29 @@ def enter_host_scene() -> bool:
             bpy.data.scenes.remove(old)
     if scene.frame_current != frame:
         scene.frame_set(frame)
+    show_playhead()
     return True
+
+
+def show_playhead():
+    """Centre on the playhead the Dope Sheets, timelines and Graph Editors that
+    are open in this Blender, as numpad 0 does."""
+    if bpy.app.background:
+        # Nothing to see, and Blender crashes moving the view of a Dope Sheet
+        return
+    views = {'DOPESHEET_EDITOR': bpy.ops.action, 'GRAPH_EDITOR': bpy.ops.graph}
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            region = next((region for region in area.regions
+                           if region.type == 'WINDOW'), None)
+            if area.type not in views or region is None:
+                continue
+            try:
+                with bpy.context.temp_override(
+                        window=window, area=area, region=region):
+                    views[area.type].view_frame()
+            except (RuntimeError, TypeError) as e:
+                logging.debug(f"Cannot show the playhead: {e!r}")
 
 
 def publish(datablocks, distant_uuids=()):
